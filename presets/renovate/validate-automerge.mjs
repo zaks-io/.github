@@ -18,11 +18,11 @@ function checkSettings(config, routine) {
   assert.equal(config.osvVulnerabilityAlerts, true);
   assert.equal(config.lockFileMaintenance.enabled, false);
   assert.equal(config.vulnerabilityAlerts.automerge, undefined);
-  // Automerge is an allowlist: no rule may turn it on without naming managers, dependency types and versions.
+  // Automerge is an allowlist: no rule may turn it on without naming managers, registries, dependency types and versions.
   const on = config.packageRules.filter(rule => rule.automerge);
   assert.equal(on.length, 2);
   for (const rule of on) {
-    for (const key of ['matchManagers', 'matchDepTypes', 'matchUpdateTypes', 'matchCurrentVersion', 'matchJsonata']) assert(rule[key]?.length, key);
+    for (const key of ['matchManagers', 'matchDatasources', 'matchDepTypes', 'matchUpdateTypes', 'matchCurrentVersion', 'matchJsonata']) assert(rule[key]?.length, key);
   }
   for (const [utc, allowed] of [['2026-01-06T07:59Z', false], ['2026-01-06T08:00Z', true], ['2026-01-07T07:59Z', true], ['2026-01-07T08:00Z', false]]) {
     mock.timers.enable({ apis: ['Date'], now: Date.parse(utc) });
@@ -36,16 +36,16 @@ const everything = {
   'package.json': {
     name: 'app', packageManager: 'pnpm@10.0.0', engines: { node: '24.0.0', vscode: '1.0.0' }, volta: { yarn: '4.1.0' },
     devEngines: { runtime: { name: 'node', version: '24.0.0' }, packageManager: { name: 'pnpm', version: '10.0.0' } },
-    dependencies: { 'lib-npm': '1.0.0', deno: '2.0.0', bun: '1.0.0' }, devDependencies: { 'lib-npm-dev': '1.0.0' },
+    dependencies: { 'lib-npm': '1.0.0', deno: '2.0.0', bun: '1.0.0', 'git-npm': 'github:owner/repo#1.0.0' }, devDependencies: { 'lib-npm-dev': '1.0.0' },
     optionalDependencies: { 'lib-npm-optional': '1.0.0' }, peerDependencies: { peer: '1.0.0' },
     overrides: { override: '1.0.0' }, resolutions: { resolution: '1.0.0' }, pnpm: { overrides: { 'pnpm-override': '1.0.0' } },
   },
   'pnpm-workspace.yaml': 'packages: []\ncatalog:\n  lib-catalog: 1.0.0\noverrides:\n  workspace-override: 1.0.0\n',
   'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-  'web/package.json': { name: 'web', packageManager: 'bun@1.3.0', dependencies: { 'lib-bun': '1.0.0', 'bun-range': '^1.0.0' }, catalog: { 'lib-bun-catalog': '1.0.0' } },
+  'web/package.json': { name: 'web', packageManager: 'bun@1.3.0', dependencies: { 'lib-bun': '1.0.0', 'bun-range': '^1.0.0', 'git-bun': 'github:owner/repo#1.0.0' }, catalog: { 'lib-bun-catalog': '1.0.0' } },
   'web/bun.lock': '{}',
-  'Cargo.toml': '[package]\nname = "app"\nversion = "1.0.0"\n[dependencies]\nlib-crate = "1.0.0"\n[dev-dependencies]\nlib-crate-dev = "1.0.0"\n[build-dependencies]\nlib-crate-build = "1.0.0"\n',
-  'pyproject.toml': '[project]\nname = "app"\nversion = "1"\nrequires-python = "==3.13.0"\ndependencies = ["lib-python==1.0.0", "uv==1.0.0"]\n[dependency-groups]\ndev = ["lib-python-dev==1.0.0"]\n[build-system]\nrequires = ["build-backend==1.0.0"]\n',
+  'Cargo.toml': '[package]\nname = "app"\nversion = "1.0.0"\n[dependencies]\nlib-crate = "1.0.0"\ngit-crate = { git = "https://github.com/owner/repo", tag = "1.0.0" }\n[dev-dependencies]\nlib-crate-dev = "1.0.0"\n[build-dependencies]\nlib-crate-build = "1.0.0"\n',
+  'pyproject.toml': '[project]\nname = "app"\nversion = "1"\nrequires-python = "==3.13.0"\ndependencies = ["lib-python==1.0.0", "uv==1.0.0", "git-python"]\n[tool.uv.sources]\ngit-python = { git = "https://github.com/owner/repo", tag = "1.0.0" }\n[dependency-groups]\ndev = ["lib-python-dev==1.0.0"]\n[build-system]\nrequires = ["build-backend==1.0.0"]\n',
   'uv.lock': 'version = 1\n',
   'requirements.txt': 'requirement==1.0.0\n',
   '.github/workflows/ci.yml': 'jobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4.0.0\n      - uses: cloudflare/wrangler-action@v3.0.0\n        with:\n          wranglerVersion: "4.1.0"\n',

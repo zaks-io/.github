@@ -46,6 +46,7 @@
     {
       "description": "This rule and the next are the only ones that turn automerge on. The install must resolve exactly the version Renovate chose, so the update is either an exact version or a lockfile change that names one. Yarn, and uv for a package it locks twice, refresh a range without naming a version.",
       "matchManagers": ["npm", "bun", "cargo", "pep621"],
+      "matchDatasources": ["npm", "crate", "pypi"],
       "matchDepTypes": [
         "dependencies",
         "devDependencies",
@@ -71,6 +72,7 @@
     },
     {
       "matchManagers": ["npm", "bun", "cargo", "pep621"],
+      "matchDatasources": ["npm", "crate", "pypi"],
       "matchDepTypes": [
         "dependencies",
         "devDependencies",

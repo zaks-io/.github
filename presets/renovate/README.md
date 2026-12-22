@@ -44,6 +44,7 @@ Without the npm setting, Renovate passes `--before` but [retries without it](htt
 | --- | --- |
 | Patches from 0.1.0 up and minors from 1.0.0 up, for the managers above | One `routine dependencies` PR each Tuesday, merged when green |
 | Minors below 1.0.0, 0.0.x, pre-releases, unusual version formats, peer dependencies and rewritten ranges | One `dependencies to review` PR |
+| Dependencies installed from a Git tag | One PR each for review, because a tag can move |
 | GitHub Actions, including tool versions set in workflows | One PR for review. PR checks rarely exercise release workflows, which hold secrets |
 | Runtimes and package managers | One `toolchain` PR for review |
 | Container images | One PR for review |
