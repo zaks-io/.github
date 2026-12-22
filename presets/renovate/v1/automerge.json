@@ -1,0 +1,122 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [":ignoreModulesAndTests", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "timezone": "America/Los_Angeles",
+  "schedule": ["* * * * 2"],
+  "updateNotScheduled": true,
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 0,
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "internalChecksFilter": "strict",
+  "automerge": false,
+  "automergeType": "pr",
+  "platformAutomerge": false,
+  "ignoreTests": false,
+  "ignoreScripts": true,
+  "ignorePlugins": true,
+  "dependencyDashboard": { "enabled": true },
+  "osvVulnerabilityAlerts": true,
+  "separateMajorMinor": true,
+  "group": { "branchTopic": "{{{replace '^patch-' '' groupSlug}}}" },
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchDatasources": ["npm", "crate", "pypi"],
+      "minimumReleaseAgeBehaviour": "timestamp-required"
+    },
+    {
+      "matchDatasources": ["npm", "crate", "pypi"],
+      "matchCurrentValue": "/^[~^=>v ]*0(\\.|$)/",
+      "separateMinorPatch": true
+    },
+    {
+      "matchManagers": ["bun"],
+      "matchDepTypes": ["dependencies", "devDependencies", "optionalDependencies", "/^bun\\.catalog\\./"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "matchDatasources": ["npm", "crate", "pypi"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "pre-1.0 dependencies"
+    },
+    {
+      "matchDatasources": ["npm", "crate", "pypi"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchCurrentVersion": "/^v?[1-9]/",
+      "groupName": "routine dependencies",
+      "automerge": true,
+      "prPriority": 10,
+      "prConcurrentLimit": 0
+    },
+    {
+      "matchDatasources": ["npm", "crate", "pypi"],
+      "matchUpdateTypes": ["patch"],
+      "matchCurrentVersion": "/^v?0\\.[1-9]/",
+      "groupName": "routine dependencies",
+      "automerge": true,
+      "prPriority": 10,
+      "prConcurrentLimit": 0
+    },
+    {
+      "matchDepTypes": ["overrides", "resolutions", "pnpm.overrides", "pnpm-workspace.overrides"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependency overrides",
+      "automerge": false,
+      "prPriority": 0,
+      "prConcurrentLimit": 3,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "container images"
+    },
+    {
+      "matchDepTypes": [
+        "engines",
+        "packageManager",
+        "volta",
+        "devEngines.runtime",
+        "devEngines.packageManager",
+        "requires-python"
+      ],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "toolchain",
+      "automerge": false,
+      "prPriority": 0,
+      "prConcurrentLimit": 3
+    },
+    {
+      "matchDatasources": ["node-version", "rust-version", "python-version"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "toolchain"
+    },
+    {
+      "matchPackageNames": ["node", "bun", "npm", "pnpm", "yarn", "corepack", "uv", "rust", "python"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "toolchain",
+      "automerge": false,
+      "prPriority": 0,
+      "prConcurrentLimit": 3
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "schedule": [],
+    "minimumReleaseAge": "3 days",
+    "internalChecksFilter": "none",
+    "dependencyDashboardApproval": false,
+    "groupName": null,
+    "prCreation": "immediate",
+    "prConcurrentLimit": 0,
+    "branchConcurrentLimit": 0
+  }
+}

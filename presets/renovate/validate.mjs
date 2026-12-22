@@ -18,12 +18,13 @@ import { detectVulnerabilityAlerts } from 'renovate/dist/workers/repository/init
 import { isScheduledNow } from 'renovate/dist/workers/repository/update/branch/schedule.js';
 import { branchifyUpgrades } from 'renovate/dist/workers/repository/updates/branchify.js';
 import { flattenUpdates } from 'renovate/dist/workers/repository/updates/flatten.js';
+import { validateAutomerge } from './validate-automerge.mjs';
 
 await init();
 assert.equal(schema['x-renovate-version'], '45.49.0');
 const validate = addFormats(new Ajv({ strict: false, inlineRefs: false })).compile(schema);
 const files = new Map();
-for (const name of ['routine', 'locks']) {
+for (const name of ['routine', 'locks', 'automerge']) {
   const file = `v1/${name}.json`;
   const config = JSON.parse(readFileSync(new URL(file, import.meta.url)));
   assert(validate(config), JSON.stringify(validate.errors));
@@ -183,4 +184,5 @@ for (const [updateType, identifier] of [['minor', '1.1.0'], ['major', '2.0.0']])
   assert.equal(fix.automerge, false);
 }
 mock.timers.reset();
+await validateAutomerge(adopt);
 console.log('Renovate schema and policy checks passed');
