@@ -12,8 +12,11 @@ import { init } from 'renovate/dist/logger/index.js';
 import platforms from 'renovate/dist/modules/platform/api.js';
 import { setPlatformApi } from 'renovate/dist/modules/platform/index.js';
 import { checkMinimumReleaseAge } from 'renovate/dist/util/minimum-release-age.js';
+import { calcLimit } from 'renovate/dist/workers/global/limits.js';
+import { getFilteredFileList } from 'renovate/dist/workers/repository/extract/file-match.js';
 import { detectVulnerabilityAlerts } from 'renovate/dist/workers/repository/init/vulnerability.js';
 import { isScheduledNow } from 'renovate/dist/workers/repository/update/branch/schedule.js';
+import { branchifyUpgrades } from 'renovate/dist/workers/repository/updates/branchify.js';
 import { flattenUpdates } from 'renovate/dist/workers/repository/updates/flatten.js';
 
 await init();
@@ -51,7 +54,10 @@ async function adopt(name, overrides = {}) {
 
 const routine = await adopt('routine');
 const locks = await adopt('locks');
+const manifests = ['app', 'vendor', 'examples', 'test', 'tests', '__tests__', '__fixtures__']
+  .map(dir => `${dir}/package.json`);
 for (const config of [routine, locks]) {
+  assert.deepEqual(getFilteredFileList(config, manifests), ['app/package.json']);
   assert.equal(config.dependencyDashboard.enabled, true);
   assert.equal(config.prConcurrentLimit, 2);
   assert.equal(config.prHourlyLimit, 2);
@@ -62,12 +68,14 @@ for (const config of [routine, locks]) {
   assert.equal(config.internalChecksFilter, 'strict');
 }
 
-function dep(name, updateType, datasource = 'npm', depType = 'dependencies') {
+function dep(name, updateType, datasource = 'npm', depType = 'dependencies', currentValue = '1.0.0') {
   return {
     depName: name, packageName: name, datasource, depType,
-    currentVersion: '1.0.0', currentValue: '1.0.0',
+    currentVersion: currentValue, currentValue,
     versioning: datasource === 'github-tags' ? 'github-actions' : datasource,
-    updates: [{ updateType, newMajor: updateType === 'major' ? 2 : 1 }],
+    updates: [updateType === 'pinDigest'
+      ? { updateType, newValue: currentValue }
+      : { updateType, newMajor: updateType === 'major' ? 2 : 1 }],
   };
 }
 
@@ -76,28 +84,44 @@ const fixtures = {
     dep('eslint', 'minor'), dep('@eslint/js', 'patch'), dep('other', 'patch'), dep('eslint', 'major'),
   ] }],
   'github-actions': [{ packageFile: '.github/workflows/check.yml', deps: [
-    dep('actions/checkout', 'pinDigest', 'github-tags', 'action'),
+    dep('actions/checkout', 'pinDigest', 'github-tags', 'action', 'v3'),
+    dep('actions/checkout', 'pinDigest', 'github-tags', 'action', 'v4'),
   ] }],
-  dockerfile: [{ packageFile: 'Dockerfile', deps: [dep('alpine', 'pinDigest', 'docker')] }],
+  dockerfile: [{ packageFile: 'Dockerfile', deps: [
+    dep('node', 'pinDigest', 'docker', 'stage', '20-alpine'),
+    dep('node', 'pinDigest', 'docker', 'stage', '22-alpine'),
+  ] }],
   bun: [{ packageFile: 'app/package.json', lockFiles: ['app/bun.lock'], deps: [] }],
 };
 
 const updates = await flattenUpdates(routine, structuredClone(fixtures));
-assert.equal(updates.length, 6);
-const [eslint, js, other, major, action, image] = updates;
+assert.equal(updates.length, 8);
+const [eslint, js, other, major, ...pins] = updates;
 assert.equal(eslint.groupName, 'ESLint core');
 assert.equal(eslint.branchName, js.branchName);
 assert.equal(other.groupName, null);
 assert.equal(eslint.dependencyDashboardApproval, false);
 assert.equal(major.dependencyDashboardApproval, true);
 assert.notEqual(major.branchName, eslint.branchName);
-assert(action.pinDigests && image.pinDigests && !other.pinDigests);
-assert.notEqual(action.branchName, image.branchName);
+assert(pins.every(pin => pin.pinDigests && pin.branchName.endsWith(`-${pin.currentValue}`)));
+assert(!other.pinDigests);
 assert(updates.every(update => !update.automerge && !update.isLockFileMaintenance));
 
-const maintenance = (await flattenUpdates(locks, structuredClone(fixtures))).filter(u => u.isLockFileMaintenance);
+const combined = structuredClone(fixtures);
+combined.npm[0].deps = [{
+  ...dep('sample', 'pin'), currentValue: '^1.0.0',
+  updates: [
+    { updateType: 'pin', newMajor: 1, newValue: '1.0.0' },
+    { updateType: 'minor', newMajor: 1, newValue: '1.1.0' },
+  ],
+}];
+const { branches } = await branchifyUpgrades({ ...locks, errors: [], warnings: [] }, combined);
+assert.equal(branches.length, 8);
+assert(branches.every(branch => branch.upgrades.length === 1));
+const maintenance = branches.filter(u => u.isLockFileMaintenance);
 assert.deepEqual(maintenance.map(u => u.manager).sort(), ['bun', 'npm']);
 assert.notEqual(maintenance[0].branchName, maintenance[1].branchName);
+assert(maintenance.every(u => u.prTitle.includes(`(${u.manager})`)));
 assert(maintenance.every(u => !u.automerge));
 
 mock.timers.enable({ apis: ['Date'] });
@@ -119,13 +143,19 @@ assert(!checkMinimumReleaseAge(eslint).isPending);
 
 const local = await adopt('routine', {
   schedule: ['* 5-8 * * 2'],
+  branchConcurrentLimit: 2,
+  ignorePaths: routine.ignorePaths.filter(path => path !== '**/examples/**'),
   minimumReleaseAge: '7 days',
   packageRules: [{ matchPackageNames: ['other'], enabled: false }],
 });
 const localUpdates = await flattenUpdates(local, structuredClone(fixtures));
+assert.deepEqual(getFilteredFileList(local, manifests), ['app/package.json', 'examples/package.json']);
+assert.equal(calcLimit(localUpdates, 'branchConcurrentLimit'), 2);
 assert(isScheduledNow(localUpdates[0]) && pending(localUpdates[0], 4));
 assert(!localUpdates.some(u => u.depName === 'other'));
 
+mock.timers.setTime(Date.parse('2026-07-08T12:00Z'));
+assert(!isScheduledNow(local));
 for (const [updateType, identifier] of [['minor', '1.1.0'], ['major', '2.0.0']]) {
   platforms.set('github', {
     getVulnerabilityAlerts: async () => [{
@@ -138,7 +168,7 @@ for (const [updateType, identifier] of [['minor', '1.1.0'], ['major', '2.0.0']])
     }],
   });
   setPlatformApi('github');
-  const secured = await detectVulnerabilityAlerts(routine);
+  const secured = await detectVulnerabilityAlerts(local);
   const [fix] = await flattenUpdates(secured, {
     npm: [{ packageFile: 'package.json', deps: [dep('eslint', updateType)] }],
   });
@@ -147,6 +177,7 @@ for (const [updateType, identifier] of [['minor', '1.1.0'], ['major', '2.0.0']])
   assert(isScheduledNow(fix) && !pending(fix, 0));
   assert.equal(fix.groupName, null);
   assert.equal(fix.prConcurrentLimit, 0);
+  assert.equal(calcLimit([fix], 'branchConcurrentLimit'), 0);
   assert.equal(fix.prCreation, 'immediate');
   assert.equal(fix.dependencyDashboardApproval, false);
   assert.equal(fix.automerge, false);

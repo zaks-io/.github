@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "extends": [":ignoreModulesAndTests", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
   "timezone": "America/Los_Angeles",
   "schedule": ["* 1-4 * * 2"],
   "updateNotScheduled": false,
@@ -26,8 +26,14 @@
       "groupName": "ESLint core"
     },
     {
-      "matchUpdateTypes": ["pin", "pinDigest"],
-      "groupName": null
+      "matchUpdateTypes": ["pin"],
+      "groupName": null,
+      "branchTopic": "pin-{{{depNameSanitized}}}-{{{newMajor}}}.x"
+    },
+    {
+      "matchUpdateTypes": ["pinDigest"],
+      "groupName": null,
+      "branchTopic": "pin-digest-{{{datasource}}}-{{{depNameSanitized}}}-{{{currentValue}}}"
     }
   ],
   "vulnerabilityAlerts": {
@@ -37,6 +43,7 @@
     "groupName": null,
     "prCreation": "immediate",
     "prConcurrentLimit": 0,
+    "branchConcurrentLimit": 0,
     "automerge": false
   }
 }

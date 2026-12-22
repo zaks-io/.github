@@ -4,6 +4,7 @@
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["* 1-4 * * 2"],
-    "branchTopic": "lock-file-maintenance-{{{manager}}}"
+    "branchTopic": "lock-file-maintenance-{{{manager}}}",
+    "commitMessageExtra": "({{{manager}}})"
   }
 }
