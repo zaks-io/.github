@@ -34,28 +34,61 @@
       "separateMinorPatch": true
     },
     {
-      "matchManagers": ["bun"],
-      "matchDepTypes": ["dependencies", "devDependencies", "optionalDependencies", "/^bun\\.catalog\\./"],
-      "rangeStrategy": "bump"
+      "description": "Renovate skips updates a pyproject.toml range already allows unless told to update the lockfile.",
+      "matchManagers": ["pep621"],
+      "rangeStrategy": "update-lockfile"
     },
     {
       "matchDatasources": ["npm", "crate", "pypi"],
       "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "pre-1.0 dependencies"
+      "groupName": "dependencies to review"
     },
     {
-      "matchDatasources": ["npm", "crate", "pypi"],
+      "description": "This rule and the next are the only ones that turn automerge on. The install must resolve exactly the version Renovate chose, so the update is either an exact version or a lockfile change that names one. Yarn, and uv for a package it locks twice, refresh a range without naming a version.",
+      "matchManagers": ["npm", "bun", "cargo", "pep621"],
+      "matchDepTypes": [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "/^(pnpm|yarn|bun)\\.catalog\\./",
+        "dev-dependencies",
+        "build-dependencies",
+        "workspace.dependencies",
+        "project.dependencies",
+        "project.optional-dependencies",
+        "dependency-groups",
+        "tool.uv.dev-dependencies"
+      ],
       "matchUpdateTypes": ["minor", "patch"],
-      "matchCurrentVersion": "/^v?[1-9]/",
+      "matchCurrentVersion": "/^[1-9]\\d*\\.\\d+\\.\\d+$/",
+      "matchJsonata": [
+        "$contains(newVersion, /^\\d+\\.\\d+\\.\\d+$/) and ((isLockfileUpdate = true and $not($exists(managerData.yarnLock)) and $not(managerData.hasMultipleLockedEntries = true)) or (manager != 'cargo' and $contains(newValue, /^(==)?\\d+\\.\\d+\\.\\d+$/)))"
+      ],
       "groupName": "routine dependencies",
       "automerge": true,
       "prPriority": 10,
       "prConcurrentLimit": 0
     },
     {
-      "matchDatasources": ["npm", "crate", "pypi"],
+      "matchManagers": ["npm", "bun", "cargo", "pep621"],
+      "matchDepTypes": [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "/^(pnpm|yarn|bun)\\.catalog\\./",
+        "dev-dependencies",
+        "build-dependencies",
+        "workspace.dependencies",
+        "project.dependencies",
+        "project.optional-dependencies",
+        "dependency-groups",
+        "tool.uv.dev-dependencies"
+      ],
       "matchUpdateTypes": ["patch"],
-      "matchCurrentVersion": "/^v?0\\.[1-9]/",
+      "matchCurrentVersion": "/^0\\.[1-9]\\d*\\.\\d+$/",
+      "matchJsonata": [
+        "$contains(newVersion, /^\\d+\\.\\d+\\.\\d+$/) and ((isLockfileUpdate = true and $not($exists(managerData.yarnLock)) and $not(managerData.hasMultipleLockedEntries = true)) or (manager != 'cargo' and $contains(newValue, /^(==)?\\d+\\.\\d+\\.\\d+$/)))"
+      ],
       "groupName": "routine dependencies",
       "automerge": true,
       "prPriority": 10,
@@ -65,9 +98,6 @@
       "matchDepTypes": ["overrides", "resolutions", "pnpm.overrides", "pnpm-workspace.overrides"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "dependency overrides",
-      "automerge": false,
-      "prPriority": 0,
-      "prConcurrentLimit": 3,
       "dependencyDashboardApproval": true
     },
     {
@@ -81,27 +111,8 @@
       "groupName": "container images"
     },
     {
-      "matchDepTypes": [
-        "engines",
-        "packageManager",
-        "volta",
-        "devEngines.runtime",
-        "devEngines.packageManager",
-        "requires-python"
-      ],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
-      "groupName": "toolchain",
-      "automerge": false,
-      "prPriority": 0,
-      "prConcurrentLimit": 3
-    },
-    {
-      "matchDatasources": ["node-version", "rust-version", "python-version"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
-      "groupName": "toolchain"
-    },
-    {
-      "matchPackageNames": ["node", "bun", "npm", "pnpm", "yarn", "corepack", "uv", "rust", "python"],
+      "description": "Runtimes and package managers, wherever they are declared. Some are also ordinary packages, so turn automerge back off.",
+      "matchPackageNames": ["node", "bun", "deno", "npm", "pnpm", "@pnpm/exe", "yarn", "@yarnpkg/cli", "@yarnpkg/cli-dist", "corepack", "uv", "poetry", "rust", "python"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
       "groupName": "toolchain",
       "automerge": false,

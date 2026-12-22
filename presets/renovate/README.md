@@ -16,26 +16,48 @@ Replace `<commit>` with the reviewed 40-character commit SHA from this repositor
 
 ## Automerge
 
-**Require a CI check on the default branch first.** Use a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging) that names a check covering type checks, tests and a build. Renovate waits when a commit has no checks, and when any check is pending or failed. It [counts skipped and neutral checks as passed](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/platform/github/index.ts), and it cannot tell a test run from a review bot or a deploy preview. Without a required check, one of those alone could let an untested update merge. A required job that is [skipped by a condition also counts as passed](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks), so the required job must always run its tests or fail.
+### Before you adopt it
 
-| Update | What happens |
+1. **Require a CI check on the default branch.** Use a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging) that names a check covering type checks, tests and a build. Renovate waits when there are no checks, or when one is pending or failed, but it [counts skipped and neutral checks as passed](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/platform/github/index.ts). It cannot tell a test run from a review bot. GitHub also [accepts a required job that was skipped](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks), so the job must always run its tests or fail.
+2. **Set a release age in the package manager.** Renovate's three-day wait covers only the versions Renovate selects. The package manager picks the rest, including new transitive packages, and can pick one published minutes ago.
+
+| Manager | Commit this setting | Needs | Merges itself when |
+| --- | --- | --- | --- |
+| [pnpm](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) | `minimumReleaseAge: 4320` in `pnpm-workspace.yaml` | 10.16 | Exact, or in range and locked |
+| [npm](https://docs.npmjs.com/cli/v11/using-npm/config#min-release-age) | `min-release-age=3` in `.npmrc` | 11.10 | Exact, or in range and locked |
+| [Yarn](https://yarnpkg.com/configuration/yarnrc) | `npmMinimalAgeGate: 4320` in `.yarnrc.yml` | 4.10 | Exact only |
+| [Bun](https://bun.com/docs/pm/cli/install#minimum-release-age) | `minimumReleaseAge = 259200` under `[install]` in `bunfig.toml` | 1.3 | Exact only |
+| [uv](https://docs.astral.sh/uv/reference/settings/#exclude-newer) | `exclude-newer = "3 days"` and `required-version = ">=0.9.17"` under `[tool.uv]` | 0.9.17 | Exact, or in range and locked |
+| [Cargo](https://doc.rust-lang.org/cargo/reference/config.html) | `global-min-publish-age = "3 days"` under `[registry]` in `.cargo/config.toml` | Rust 1.100 | In range and locked |
+| PDM | None checked here. Turn automerge off | | |
+| Poetry, pip requirements | | | Never |
+
+Pin the package manager version in the repository, because older versions ignore these settings. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. The settings do not recheck versions that are already in the lockfile.
+
+Without the npm setting, Renovate passes `--before` but [retries without it](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/manager/npm/post-update/npm.ts) when npm finds no version old enough.
+
+**Bun applications** must declare exact versions. Renovate cannot read `bun.lock`, and `bun install` moves a range to the newest version it allows. Replace each range with the version in `bun.lock` and set `exact = true` under `[install]`. Until then, Renovate skips updates and security fixes that a range already allows. Published libraries should keep their ranges. Those updates never merge themselves.
+
+### What happens
+
+| Update | Result |
 | --- | --- |
-| npm, Cargo and Python patches from 0.1.0 up, and minors from 1.0.0 up | One `routine dependencies` PR each Tuesday, merged when green |
-| Minors below 1.0.0, and any 0.0.x update | One `pre-1.0 dependencies` PR for review |
-| GitHub Actions | One PR for review, pinned to commit SHAs. PR checks rarely exercise release workflows, which hold secrets |
-| Node, Bun, pnpm, Rust, Python and other toolchain pins | One `toolchain` PR for review |
+| Patches from 0.1.0 up and minors from 1.0.0 up, for the managers above | One `routine dependencies` PR each Tuesday, merged when green |
+| Minors below 1.0.0, 0.0.x, pre-releases, unusual version formats, peer dependencies and rewritten ranges | One `dependencies to review` PR |
+| GitHub Actions, including tool versions set in workflows | One PR for review. PR checks rarely exercise release workflows, which hold secrets |
+| Runtimes and package managers | One `toolchain` PR for review |
 | Container images | One PR for review |
-| Any other package source | Separate PRs for review |
 | Majors and package overrides | Wait for approval in the Dependency Dashboard |
-| Lockfile refreshes | Off. Renovate cannot apply the release age to the [transitive versions](https://docs.renovatebot.com/key-concepts/minimum-release-age/) a refresh selects |
+| Lockfile refreshes | Off |
 
-- **Release age.** Every update waits three days. npm, Cargo and Python releases with no publish date wait until someone approves them.
-- **Merging.** Renovate merges the PR itself instead of using [GitHub auto-merge](https://docs.renovatebot.com/configuration-options/#platformautomerge), which ignores failures in checks that are not required. It keeps [`ignoreTests`](https://docs.renovatebot.com/configuration-options/#ignoretests) off and never merges in the run that opened the PR.
-- **Timing.** PRs open on Tuesdays, Pacific time. The window is the whole day because the hosted app [may run a repository only once a day](https://docs.renovatebot.com/mend-hosted/job-scheduling/). Merges can happen on any later run. Where a merge deploys to production, limit them with [`automergeSchedule`](https://docs.renovatebot.com/configuration-options/#automergeschedule), such as `["* 8-16 * * 1-4"]`, and keep the window wide enough to catch a run.
-- **Limits.** The routine PR and security fixes can always open. Other PRs wait while three or more Renovate PRs are open.
-- **Bun.** Renovate reads no locked versions from Bun lockfiles, so this preset [raises the range](https://docs.renovatebot.com/configuration-options/#rangestrategy) in `package.json`. Otherwise it would skip updates that the range already allows.
+- **Merging.** Renovate merges the PR itself instead of using [GitHub auto-merge](https://docs.renovatebot.com/configuration-options/#platformautomerge), which ignores failures in checks that are not required. It never merges in the run that opened the PR.
+- **Timing.** PRs open on Tuesdays, Pacific time. Merges can happen on any later run, and the hosted app [may run only once a day](https://docs.renovatebot.com/mend-hosted/job-scheduling/). Where a merge deploys to production, set a wide [`automergeSchedule`](https://docs.renovatebot.com/configuration-options/#automergeschedule), such as `["* 8-16 * * 1-4"]`.
+- **Security fixes** open on the next run, any day, each in its own PR. They follow the same merge rules and wait three days, held by a pending `renovate/stability-days` status. The package manager's own age setting can also fail the lockfile update until the fix is old enough. To take a fix sooner, exempt that version in the package manager and merge by hand.
+- **Undated releases** from npm, crates.io and PyPI wait for a person.
 
-If one package breaks the group, give it its own PR so the rest can merge:
+### When a package breaks
+
+Give it its own PR so the rest can merge. This also works for a large first PR.
 
 ```json
 {
@@ -45,9 +67,31 @@ If one package breaks the group, give it its own PR so the rest can merge:
 }
 ```
 
-Add `"dependencyDashboardApproval": true` to that rule to hold the package until someone approves it. Remove the rule once the package is fixed. Use the same steps for a large first PR: split out whatever fails and let the rest through.
+To hold it, turn automerge off too. Security PRs ignore dashboard approval, so approval alone does not hold them.
 
-Security fixes open on the next run, any day, each in its own PR. A fix follows the merge rules in the table, so majors and minors below 1.0.0 wait for a person. The rest merge themselves once green and three days old. Until then a pending `renovate/stability-days` status holds the PR, and a person can merge it sooner.
+```json
+{
+  "packageRules": [
+    {
+      "matchPackageNames": ["example-package"],
+      "groupName": null,
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
+```
+
+### A stricter release age
+
+Set it in both places, or security fixes still merge after three days. Raise the package manager's setting to match. Per-package ages do not apply to security fixes.
+
+```json
+{
+  "minimumReleaseAge": "7 days",
+  "vulnerabilityAlerts": { "minimumReleaseAge": "7 days" }
+}
+```
 
 ## Security and coverage
 
@@ -55,7 +99,7 @@ Keep the dependency graph and Dependabot alerts enabled and give Renovate read a
 [Fixable GitHub alerts](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts) can open individual PRs on the next run, including majors, without the routine schedule, release age, branch or PR limits, or dashboard approval. In `automerge`, the release age still delays the merge, but not the PR.
 Only `automerge` merges PRs. `routine` and `locks` never do. Keep required checks and review in place. Use one version updater per manifest to avoid duplicate PRs.
 
-`automerge` also turns on Renovate's experimental [OSV alerts](https://docs.renovatebot.com/configuration-options/#osvvulnerabilityalerts). They work without Dependabot alerts but do not replace them. They cover direct dependencies with a known fixed version, and need an exact or locked version. They miss transitive packages, GitHub Actions, container images and Bun dependencies declared as ranges.
+`automerge` also turns on Renovate's experimental [OSV alerts](https://docs.renovatebot.com/configuration-options/#osvvulnerabilityalerts). They work without Dependabot alerts but do not replace them. They cover direct dependencies with a known fixed version, and need an exact or locked version. They miss GitHub Actions, container images, Bun ranges and transitive packages. The exception is `uv.lock`, where transitive fixes open a PR for review.
 
 The [npm manager](https://docs.renovatebot.com/modules/manager/npm/) covers npm, pnpm and Yarn.
 The [Bun manager](https://docs.renovatebot.com/modules/manager/bun/) handles direct updates and lock refreshes. Avoid competing lockfiles beside the same manifest.
@@ -68,7 +112,7 @@ All presets use [`:ignoreModulesAndTests`](https://docs.renovatebot.com/presets-
 For deployable examples, copy the preset's [`ignorePaths`](https://docs.renovatebot.com/configuration-options/#ignorepaths) into the consumer and remove `**/examples/**`. Keep other exclusions and any local patterns because this list replaces the inherited list. For NuGet, override `nuget.ignorePaths` separately.
 
 Keep stricter release ages and package rules in the consumer. To stagger a repository, override `schedule` and, for `locks`, `lockFileMaintenance.schedule`.
-For example, these local fields move routine updates to Wednesday and retain a seven-day minimum.
+For example, these local fields move routine updates to Wednesday and retain a seven-day minimum. With `automerge`, use the [stricter example above](#a-stricter-release-age).
 
 ```json
 {
@@ -82,7 +126,7 @@ For example, these local fields move routine updates to Wednesday and retain a s
 
 ## Validate locally
 
-Run from the repository root with Node 24.24.0 and npm. The test uses the pinned Renovate package's schema and internal functions with local fixtures. The `automerge` tests also run Renovate's lookup and merge code against a local server that stands in for npm and GitHub. Installation skips scripts, so the validator may warn about falling back to JavaScript regular expressions. The patterns in `automerge` work in both engines.
+Run from the repository root with Node 24.24.0 and npm. The test uses the pinned Renovate package's schema and internal functions with local fixtures. The `automerge` tests also run Renovate's extraction, lookup and merge code against a local server that stands in for npm, PyPI and GitHub. Installation skips scripts, so the validator may warn about falling back to JavaScript regular expressions. The patterns in `automerge` work in both engines.
 
 ```sh
 work=$(mktemp -d) &&
