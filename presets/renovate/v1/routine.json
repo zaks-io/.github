@@ -1,0 +1,49 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [":ignoreModulesAndTests", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "timezone": "America/Los_Angeles",
+  "schedule": ["* 1-4 * * 2"],
+  "updateNotScheduled": false,
+  "prConcurrentLimit": 2,
+  "prHourlyLimit": 2,
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "internalChecksFilter": "strict",
+  "automerge": false,
+  "ignoreScripts": true,
+  "ignorePlugins": true,
+  "dependencyDashboard": { "enabled": true },
+  "separateMajorMinor": true,
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["eslint", "@eslint/js"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "ESLint core"
+    },
+    {
+      "matchUpdateTypes": ["pin"],
+      "groupName": null,
+      "branchTopic": "pin-{{{depNameSanitized}}}-{{{newMajor}}}.x"
+    },
+    {
+      "matchUpdateTypes": ["pinDigest"],
+      "groupName": null,
+      "branchTopic": "pin-digest-{{{datasource}}}-{{{depNameSanitized}}}-{{{currentValue}}}"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "schedule": [],
+    "minimumReleaseAge": null,
+    "dependencyDashboardApproval": false,
+    "groupName": null,
+    "prCreation": "immediate",
+    "prConcurrentLimit": 0,
+    "branchConcurrentLimit": 0,
+    "automerge": false
+  }
+}
