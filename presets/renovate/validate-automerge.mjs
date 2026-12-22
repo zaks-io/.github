@@ -22,7 +22,8 @@ function checkSettings(config, routine) {
   const on = config.packageRules.filter(rule => rule.automerge);
   assert.equal(on.length, 2);
   for (const rule of on) {
-    for (const key of ['matchManagers', 'matchDatasources', 'matchDepTypes', 'matchUpdateTypes', 'matchCurrentVersion', 'matchJsonata']) assert(rule[key]?.length, key);
+    assert.deepEqual(rule.matchManagers, ['npm', 'bun', 'cargo', 'pep621']);
+    for (const key of ['matchDatasources', 'matchDepTypes', 'matchUpdateTypes', 'matchCurrentVersion', 'matchJsonata']) assert(rule[key]?.length, key);
   }
   for (const [utc, allowed] of [['2026-01-06T07:59Z', false], ['2026-01-06T08:00Z', true], ['2026-01-07T07:59Z', true], ['2026-01-07T08:00Z', false]]) {
     mock.timers.enable({ apis: ['Date'], now: Date.parse(utc) });
@@ -44,8 +45,8 @@ const everything = {
   'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
   'web/package.json': { name: 'web', packageManager: 'bun@1.3.0', dependencies: { 'lib-bun': '1.0.0', 'bun-range': '^1.0.0', 'git-bun': 'github:owner/repo#1.0.0' }, catalog: { 'lib-bun-catalog': '1.0.0' } },
   'web/bun.lock': '{}',
-  'Cargo.toml': '[package]\nname = "app"\nversion = "1.0.0"\n[dependencies]\nlib-crate = "1.0.0"\ngit-crate = { git = "https://github.com/owner/repo", tag = "1.0.0" }\n[dev-dependencies]\nlib-crate-dev = "1.0.0"\n[build-dependencies]\nlib-crate-build = "1.0.0"\n',
-  'pyproject.toml': '[project]\nname = "app"\nversion = "1"\nrequires-python = "==3.13.0"\ndependencies = ["lib-python==1.0.0", "uv==1.0.0", "git-python"]\n[tool.uv.sources]\ngit-python = { git = "https://github.com/owner/repo", tag = "1.0.0" }\n[dependency-groups]\ndev = ["lib-python-dev==1.0.0"]\n[build-system]\nrequires = ["build-backend==1.0.0"]\n',
+  'Cargo.toml': '[package]\nname = "app"\nversion = "1.0.0"\n[dependencies]\nlib-crate = "1.0.0"\ncrate-manifest = "1.0.0"\ngit-crate = { git = "https://github.com/owner/repo", tag = "1.0.0" }\n[dev-dependencies]\nlib-crate-dev = "1.0.0"\n[build-dependencies]\nlib-crate-build = "1.0.0"\n',
+  'pyproject.toml': '[project]\nname = "app"\nversion = "1"\nrequires-python = "==3.13.0"\ndependencies = ["lib-python==1.0.0", "uv==1.0.0", "git-python"]\n[tool.uv.sources]\ngit-python = { git = "https://github.com/owner/repo", tag = "1.0.0" }\n[dependency-groups]\ndev = ["lib-python-dev==1.0.0", "pip==1.0.0", "pdm==1.0.0", "pipenv==1.0.0", "hatch==1.0.0"]\n[build-system]\nrequires = ["build-backend==1.0.0"]\n',
   'uv.lock': 'version = 1\n',
   'requirements.txt': 'requirement==1.0.0\n',
   '.github/workflows/ci.yml': 'jobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4.0.0\n      - uses: cloudflare/wrangler-action@v3.0.0\n        with:\n          wranglerVersion: "4.1.0"\n',
@@ -62,7 +63,8 @@ async function checkCategories(adopt) {
   // Give every extracted dependency the same safe-looking patch, so only the preset decides what merges.
   for (const { deps } of Object.values(packageFiles).flat()) {
     for (const dep of deps) {
-      const locked = dep.datasource === 'crate';
+      // Cargo reads "1.0.1" as a range, so a changed Cargo.toml does not name an exact version.
+      const locked = dep.datasource === 'crate' && dep.depName !== 'crate-manifest';
       Object.assign(dep, {
         currentVersion: '1.0.0', skipReason: undefined, enabled: undefined,
         updates: [{ updateType: 'patch', newVersion: '1.0.1', newValue: dep.currentValue?.startsWith('==') ? '==1.0.1' : '1.0.1', newMajor: 1, isLockfileUpdate: locked || undefined }],
@@ -79,7 +81,7 @@ async function checkCategories(adopt) {
     'lib-bun', 'lib-bun-catalog', 'lib-catalog', 'lib-crate', 'lib-crate-build', 'lib-crate-dev',
     'lib-npm', 'lib-npm-dev', 'lib-npm-optional', 'lib-python', 'lib-python-dev',
   ]);
-  assert.deepEqual(members('dependencies-to-review'), ['build-backend', 'bun-range', 'peer', 'requirement']);
+  assert.deepEqual(members('dependencies-to-review'), ['build-backend', 'bun-range', 'crate-manifest', 'peer', 'requirement']);
   assert.deepEqual(members('dependency-overrides'), ['override', 'pnpm-override', 'resolution', 'workspace-override']);
   assert.equal(branches['dependency-overrides'].dependencyDashboardApproval, true);
   // The node image moves with the other Node pins.
@@ -87,7 +89,7 @@ async function checkCategories(adopt) {
   assert(members('github-actions').includes('wrangler'));
   assert(members('github-actions').includes('actions/checkout'));
   const toolchain = branches.toolchain.upgrades;
-  for (const tool of ['bun', 'deno', 'node', 'pnpm', 'poetry', 'python', 'rust', 'uv', 'yarn']) assert(members('toolchain').includes(tool), tool);
+  for (const tool of ['bun', 'deno', 'hatch', 'node', 'pdm', 'pip', 'pipenv', 'pnpm', 'poetry', 'python', 'rust', 'uv', 'yarn']) assert(members('toolchain').includes(tool), tool);
   for (const depType of ['engines', 'packageManager', 'volta', 'devEngines.runtime', 'devEngines.packageManager', 'requires-python']) {
     assert(toolchain.some(upgrade => upgrade.depType === depType), depType);
   }
@@ -128,6 +130,13 @@ async function checkVersions(adopt) {
   assert.deepEqual(names(yarnRange['dependencies-to-review']), ['stable@1.9.0']);
   assert.deepEqual(merging(yarnRange), []);
   assert.deepEqual(merging(await propose(config, yarn('1.2.0'))), ['stable']);
+  // Renovate updates an alias by its real name, so npm resolves an aliased range by itself.
+  const alias = range => ({
+    'package.json': { name: 'app', dependencies: { stable: '^1.2.0', alias: `npm:stable@${range}` } },
+    'package-lock.json': { name: 'app', lockfileVersion: 3, packages: { '': {}, 'node_modules/stable': { version: '1.2.0' }, 'node_modules/alias': { name: 'stable', version: '1.2.0' } } },
+  });
+  assert.deepEqual(merging(await propose(config, alias('*'))), ['stable']);
+  assert.deepEqual(merging(await propose(config, alias('1.2.0'))), ['alias', 'stable']);
   const exact = await propose(config, bunRepo({ stable: '1.2.0', zero: '0.5.1' }));
   assert.deepEqual(names(exact[routineGroup]), ['stable@1.9.0', 'zero@0.5.3']);
 
@@ -139,9 +148,11 @@ async function checkVersions(adopt) {
   assert.deepEqual(names(python[routineGroup]), ['plain@1.1.1']);
   assert.deepEqual(names(python['dependencies-to-review']), ['candidate@1.0.0', 'epoch@1!0.6.0', 'epochpatch@1!0.0.2', 'newepoch@1!1.0.1']);
   const locked = version => `[[package]]\nname = "plain"\nversion = "${version}"\nsource = { registry = "https://pypi.org/simple" }\n`;
-  const uv = lock => ({ 'pyproject.toml': '[project]\nname = "app"\nversion = "1"\ndependencies = ["plain>=1.0.0"]\n', 'uv.lock': `version = 1\n${lock}` });
+  const uv = (lock, dependencies = '"plain>=1.0.0"') => ({ 'pyproject.toml': `[project]\nname = "app"\nversion = "1"\ndependencies = [${dependencies}]\n`, 'uv.lock': `version = 1\n${lock}` });
   assert.deepEqual(merging(await propose(config, uv(locked('1.1.0')))), ['plain']);
   assert.deepEqual(merging(await propose(config, uv(locked('1.1.0') + locked('1.0.0')))), []);
+  const markers = `"plain==1.1.0; sys_platform == 'win32'", "plain>=1.0.0; sys_platform != 'win32'"`;
+  assert.deepEqual(merging(await propose(config, uv(locked('1.1.0') + locked('1.0.0'), markers))), []);
   // A lockfile-only update leaves the declared range alone, so the new version itself must be checked.
   const epochInRange = await propose(config, JSON.parse(JSON.stringify(uv(locked('1.0.0'))).replaceAll('plain', 'newepoch')));
   assert.deepEqual(names(epochInRange['dependencies-to-review']), ['newepoch@1!1.0.1']);
@@ -163,6 +174,18 @@ async function checkLocalRules(adopt) {
     const fix = (await propose(config, files, { alerts }))['npm-noisy-vulnerability'];
     assert.deepEqual([fix.automerge, fix.dependencyDashboardApproval], [!held, false]);
   }
+  // Making a package manual must move it out of the routine group, or it holds the whole group.
+  const manual = { matchUpdateTypes: ['minor', 'patch'], groupName: 'dependencies to review', automerge: false };
+  const config = await adopt('automerge', { packageRules: [{ ...manual, matchPackageNames: ['noisy'] }] });
+  const branches = await propose(config, files);
+  assert.equal(branches[routineGroup].automerge, true);
+  assert.deepEqual(names(branches['dependencies-to-review']), ['noisy@1.1.0']);
+  assert.deepEqual(merging(branches), ['stable']);
+  assert.equal((await propose(config, files, { alerts }))['npm-noisy-vulnerability'].automerge, false);
+  const pdm = await adopt('automerge', { packageRules: [{ ...manual, matchManagers: ['pep621'] }] });
+  const mixed = { ...files, 'pyproject.toml': '[project]\nname = "app"\nversion = "1"\ndependencies = ["plain==1.1.0"]\n', 'pdm.lock': '[[package]]\nname = "plain"\nversion = "1.1.0"\n' };
+  assert.deepEqual(merging(await propose(await adopt('automerge'), mixed)), ['noisy', 'plain', 'stable']);
+  assert.deepEqual(merging(await propose(pdm, mixed)), ['noisy', 'stable']);
   const week = await adopt('automerge', {
     minimumReleaseAge: '7 days', vulnerabilityAlerts: { minimumReleaseAge: '7 days' },
     packageRules: [{ matchPackageNames: ['noisy'], minimumReleaseAge: '14 days' }],

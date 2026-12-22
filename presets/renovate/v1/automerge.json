@@ -44,7 +44,7 @@
       "groupName": "dependencies to review"
     },
     {
-      "description": "This rule and the next are the only ones that turn automerge on. The install must resolve exactly the version Renovate chose, so the update is either an exact version or a lockfile change that names one. Yarn, and uv for a package it locks twice, refresh a range without naming a version.",
+      "description": "This rule and the next are the only ones that turn automerge on. The install must resolve exactly the version Renovate chose, so the update is either an exact version or a lockfile change that names one. Yarn ranges, npm aliases and packages that uv locks twice can move to another version.",
       "matchManagers": ["npm", "bun", "cargo", "pep621"],
       "matchDatasources": ["npm", "crate", "pypi"],
       "matchDepTypes": [
@@ -63,7 +63,7 @@
       "matchUpdateTypes": ["minor", "patch"],
       "matchCurrentVersion": "/^[1-9]\\d*\\.\\d+\\.\\d+$/",
       "matchJsonata": [
-        "$contains(newVersion, /^\\d+\\.\\d+\\.\\d+$/) and ((isLockfileUpdate = true and $not($exists(managerData.yarnLock)) and $not(managerData.hasMultipleLockedEntries = true)) or (manager != 'cargo' and $contains(newValue, /^(==)?\\d+\\.\\d+\\.\\d+$/)))"
+        "$contains(newVersion, /^\\d+\\.\\d+\\.\\d+$/) and $not(managerData.hasMultipleLockedEntries = true) and ((isLockfileUpdate = true and $not($exists(managerData.yarnLock)) and $not(npmPackageAlias = true)) or (manager != 'cargo' and $contains(newValue, /^(==)?\\d+\\.\\d+\\.\\d+$/)))"
       ],
       "groupName": "routine dependencies",
       "automerge": true,
@@ -89,7 +89,7 @@
       "matchUpdateTypes": ["patch"],
       "matchCurrentVersion": "/^0\\.[1-9]\\d*\\.\\d+$/",
       "matchJsonata": [
-        "$contains(newVersion, /^\\d+\\.\\d+\\.\\d+$/) and ((isLockfileUpdate = true and $not($exists(managerData.yarnLock)) and $not(managerData.hasMultipleLockedEntries = true)) or (manager != 'cargo' and $contains(newValue, /^(==)?\\d+\\.\\d+\\.\\d+$/)))"
+        "$contains(newVersion, /^\\d+\\.\\d+\\.\\d+$/) and $not(managerData.hasMultipleLockedEntries = true) and ((isLockfileUpdate = true and $not($exists(managerData.yarnLock)) and $not(npmPackageAlias = true)) or (manager != 'cargo' and $contains(newValue, /^(==)?\\d+\\.\\d+\\.\\d+$/)))"
       ],
       "groupName": "routine dependencies",
       "automerge": true,
@@ -114,7 +114,7 @@
     },
     {
       "description": "Runtimes and package managers, wherever they are declared. Some are also ordinary packages, so turn automerge back off.",
-      "matchPackageNames": ["node", "bun", "deno", "npm", "pnpm", "@pnpm/exe", "yarn", "@yarnpkg/cli", "@yarnpkg/cli-dist", "corepack", "uv", "poetry", "rust", "python"],
+      "matchPackageNames": ["node", "bun", "deno", "npm", "pnpm", "@pnpm/exe", "yarn", "@yarnpkg/cli", "@yarnpkg/cli-dist", "corepack", "uv", "poetry", "pip", "pdm", "pipenv", "hatch", "rust", "python"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
       "groupName": "toolchain",
       "automerge": false,

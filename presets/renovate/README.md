@@ -23,27 +23,54 @@ Replace `<commit>` with the reviewed 40-character commit SHA from this repositor
 
 | Manager | Commit this setting | Needs | Merges itself when |
 | --- | --- | --- | --- |
-| [pnpm](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) | `minimumReleaseAge: 4320` in `pnpm-workspace.yaml` | 10.16 | Exact, or in range and locked |
+| [pnpm](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) | `minimumReleaseAge: 4320` and `minimumReleaseAgeStrict: true` in `pnpm-workspace.yaml` | `>=10.17 <11`, `>=11.0.4 <12` or `>=12.3` | Exact, or in range and locked |
 | [npm](https://docs.npmjs.com/cli/v11/using-npm/config#min-release-age) | `min-release-age=3` in `.npmrc` | 11.10 | Exact, or in range and locked |
 | [Yarn](https://yarnpkg.com/configuration/yarnrc) | `npmMinimalAgeGate: 4320` in `.yarnrc.yml` | 4.10 | Exact only |
 | [Bun](https://bun.com/docs/pm/cli/install#minimum-release-age) | `minimumReleaseAge = 259200` under `[install]` in `bunfig.toml` | 1.3 | Exact only |
 | [uv](https://docs.astral.sh/uv/reference/settings/#exclude-newer) | `exclude-newer = "3 days"` and `required-version = ">=0.9.17"` under `[tool.uv]` | 0.9.17 | Exact, or in range and locked |
 | [Cargo](https://doc.rust-lang.org/cargo/reference/config.html) | `global-min-publish-age = "3 days"` under `[registry]` in `.cargo/config.toml` | Rust 1.100 | In range and locked |
-| PDM | None checked here. Turn automerge off | | |
+| PDM | None checked here. [Turn automerge off](#check-before-adopting) | | |
 | Poetry, pip requirements | | | Never |
 
-Pin the package manager version in the repository, because older versions ignore these settings. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. The settings do not recheck versions that are already in the lockfile.
+Pin the package manager version in the repository, because older versions ignore these settings. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. Current pnpm also [rechecks versions already in the lockfile](https://pnpm.io/settings/dependency-resolution#trustlockfile). Bun does not, so do not rely on this elsewhere.
 
 Without the npm setting, Renovate passes `--before` but [retries without it](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/manager/npm/post-update/npm.ts) when npm finds no version old enough.
 
 **Bun applications** must declare exact versions. Renovate cannot read `bun.lock`, and `bun install` moves a range to the newest version it allows. Replace each range with the version in `bun.lock` and set `exact = true` under `[install]`. Until then, Renovate skips updates and security fixes that a range already allows. Published libraries should keep their ranges. Those updates never merge themselves.
+
+### Check before adopting
+
+Some setups let one approved update change something else too. The preset cannot detect them, so make each affected package manual.
+
+| Look for | Why |
+| --- | --- |
+| A package that members of a pnpm workspace declare with different ranges or lock at different versions. Both are listed under `importers` in `pnpm-lock.yaml` | Updating one member can move the others, even across a major |
+| A pnpm `catalog:` reference inside `overrides` or `peerDependencies` | Updating the catalog also changes the override or peer range |
+| An npm override that starts with `$`, such as `"example-package": "$example-package"` | Updating the dependency also changes the override |
+
+```json
+{
+  "packageRules": [
+    {
+      "matchPackageNames": ["example-package"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    }
+  ]
+}
+```
+
+Keep `groupName`. Without it, the package stays in the routine PR and stops that whole PR from merging.
+
+For PDM, replace the `matchPackageNames` line with `"matchManagers": ["pep621"]`. This also makes uv projects in the same repository manual.
 
 ### What happens
 
 | Update | Result |
 | --- | --- |
 | Patches from 0.1.0 up and minors from 1.0.0 up, for the managers above | One `routine dependencies` PR each Tuesday, merged when green |
-| Minors below 1.0.0, 0.0.x, pre-releases, unusual version formats, peer dependencies and rewritten ranges | One `dependencies to review` PR |
+| Minors below 1.0.0, 0.0.x, pre-releases, unusual version formats, peer dependencies, rewritten ranges, npm aliases with a range and packages `uv.lock` holds twice | One `dependencies to review` PR |
 | Dependencies installed from a Git tag | One PR each for review, because a tag can move |
 | GitHub Actions, including tool versions set in workflows | One PR for review. PR checks rarely exercise release workflows, which hold secrets |
 | Runtimes and package managers | One `toolchain` PR for review |
