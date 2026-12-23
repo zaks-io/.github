@@ -4,6 +4,7 @@ import { calcLimit } from 'renovate/dist/workers/global/limits.js';
 import { isScheduledNow } from 'renovate/dist/workers/repository/update/branch/schedule.js';
 import { branchify, bunRepo, extract, merging, names, pnpmRepo, propose, withServer } from './automerge-fixtures.mjs';
 import { validateMerging } from './validate-automerge-merging.mjs';
+import { validatePins } from './validate-automerge-pins.mjs';
 import { validateRefresh } from './validate-automerge-refresh.mjs';
 
 const routineGroup = 'routine-dependencies';
@@ -209,5 +210,6 @@ export async function validateAutomerge(adopt) {
     await checkLocalRules(adopt);
     await validateMerging(adopt);
     await validateRefresh(adopt);
+    await validatePins(adopt);
   });
 }

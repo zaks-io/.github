@@ -1,7 +1,7 @@
 # Opt-in Renovate presets
 
 Choose one [GitHub preset](https://docs.renovatebot.com/config-presets/#github) in the consuming repository's `renovate.json`.
-Replace `<commit>` with the reviewed 40-character commit SHA from this repository. Review the diff before changing the pin.
+Replace `<commit>` with the reviewed 40-character commit SHA from this repository. Review the diff before changing the pin. `automerge` can [propose new pins](#preset-updates).
 
 ```json
 {
@@ -97,6 +97,7 @@ Check these too. Renovate cannot see them, so a refresh can merge without them b
 | GitHub Actions, including tool versions set in workflows | One PR for review. PR checks rarely exercise release workflows, which hold secrets |
 | Runtimes and package managers | One `toolchain` PR for review |
 | Container images | One PR for review |
+| A newer version of this preset | One PR for review. It [never merges itself](#preset-updates) |
 | Majors and package overrides | Wait for approval in the Dependency Dashboard |
 | Lockfile refreshes for npm, pnpm, Bun and uv | One PR per manager each Monday, merged when green |
 | Lockfile refreshes for other managers, or that [fail a condition](#lockfile-refreshes) | One PR per manager each Monday for review, with a pending `renovate/stability-days` status |
@@ -185,6 +186,17 @@ Set it in both places, or security fixes still merge after three days. Raise the
   "vulnerabilityAlerts": { "minimumReleaseAge": "7 days" }
 }
 ```
+
+### Preset updates
+
+`automerge` also opens a PR when a file under `presets/renovate/v1/` has changed on `main` since the commit you pinned. The PR moves the pin of every preset from this repository in the same config file and links the comparison between the old and new commit. Read that comparison before merging, because it can change what merges itself.
+
+- **Where it looks.** `renovate.json` and `renovate.json5`, at the repository root or in `.github/`. It ignores other Renovate config files, short SHAs, tags and branches.
+- **When it opens.** On Tuesdays, like other updates. Changes to other files here, such as this README, never open one. While the PR is open, any new commit on `main` updates it.
+- **Merging.** It has its own branch, outside every group, and waits for a person. Your global settings and broad rules, such as `automerge: true` for all packages, cannot merge it. Your own rules run last, though, so a rule that matches it and also sets `automergeSchedule` can. Limit such rules to named packages or managers.
+- **Requirements.** If you set [`enabledManagers`](https://docs.renovatebot.com/configuration-options/#enabledmanagers), include `custom.regex`. Self-hosted Renovate needs a github.com token, because GitHub limits anonymous API requests.
+
+Repositories that use only `routine` or `locks` do not get these PRs. Neither does a repository whose pin is older than this feature, so make the first move by hand.
 
 ## Security and coverage
 

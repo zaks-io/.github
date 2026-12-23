@@ -26,6 +26,25 @@
     "commitMessageExtra": "({{{manager}}})",
     "minimumReleaseAgeBehaviour": "timestamp-required"
   },
+  "customDatasources": {
+    "renovate-preset": {
+      "description": "Reads GitHub's comparison of the pinned commit with main. The new digest is the latest commit when a file under v1 changed, and the pinned commit, which means no update, when none did.",
+      "transformTemplates": [
+        "{ 'releases': [{ 'version': 'v1', 'digest': $exists(files[$contains(filename, /^presets\\/renovate\\/v1\\//)]) ? commits[-1].sha : base_commit.sha }] }"
+      ]
+    }
+  },
+  "customManagers": [
+    {
+      "description": "Finds pins of these presets in the repository's own Renovate config.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^(\\.github\\/)?renovate\\.json5?$/"],
+      "matchStrings": ["github>(?<depName>zaks-io/\\.github)//presets/renovate/(?<currentValue>v1)/[\\w-]+#(?<currentDigest>[a-f0-9]{40})"],
+      "datasourceTemplate": "custom.renovate-preset",
+      "versioningTemplate": "loose",
+      "registryUrlTemplate": "https://api.github.com/repos/zaks-io/.github/compare/{{{currentDigest}}}...main"
+    }
+  ],
   "packageRules": [
     {
       "matchUpdateTypes": ["major"],
@@ -149,6 +168,18 @@
       "automerge": false,
       "prPriority": 0,
       "prConcurrentLimit": 3
+    },
+    {
+      "description": "A preset update changes what may merge itself, so a person always merges it. A rule in the consuming repository runs after this one and could turn automerge back on, so the merge schedule is a date that never comes. The branch prefix keeps it out of every group.",
+      "matchDatasources": ["custom.renovate-preset"],
+      "additionalBranchPrefix": "preset-pin-",
+      "automerge": false,
+      "automergeType": "pr",
+      "platformAutomerge": false,
+      "automergeSchedule": ["* * 31 2 *"],
+      "minimumReleaseAge": null,
+      "prConcurrentLimit": 0,
+      "prBodyNotes": ["[Compare the pinned commit with the new one](https://github.com/zaks-io/.github/compare/{{{currentDigest}}}...{{{newDigest}}})"]
     }
   ],
   "vulnerabilityAlerts": {
