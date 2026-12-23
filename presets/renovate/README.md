@@ -32,7 +32,14 @@ Replace `<commit>` with the reviewed 40-character commit SHA from this repositor
 | PDM | None checked here. [Turn automerge off](#check-before-adopting) | | | No |
 | Poetry, pip requirements | | | Never | No |
 
-Pin the package manager version in the repository, because older versions ignore these settings. For npm and pnpm, a refresh merges itself only when Renovate can see such a version, in `packageManager`, `devEngines`, `engines` or Renovate's own [`constraints`](https://docs.renovatebot.com/configuration-options/#constraints). Use one version, such as `npm@11.10.0`, or a range that starts with `^`, `~` or `>=` and stays inside the versions above. Renovate cannot use a version set only in Volta, mise or `.tool-versions` here. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. Current pnpm also [rechecks versions already in the lockfile](https://pnpm.io/settings/dependency-resolution#trustlockfile). Bun does not, so do not rely on this elsewhere.
+Pin the package manager version in the repository, because older versions ignore these settings. For npm and pnpm, a refresh merges itself only when Renovate can see such a version, in `packageManager`, `devEngines`, `engines` or Renovate's own [`constraints`](https://docs.renovatebot.com/configuration-options/#constraints):
+
+- `packageManager` needs an exact version, such as `npm@11.10.0`. Renovate ignores a range there and picks a version from the lockfile.
+- The others also accept a range that starts with `^`, `~` or `>=` and stays inside the versions above. List npm or pnpm only once in `devEngines`.
+- Set `constraints` at the top level of `renovate.json`, never inside a package rule. A rule can switch to an older version after the preset has approved the refresh.
+- A version set only in Volta, mise or `.tool-versions` does not count.
+
+Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. Current pnpm also [rechecks versions already in the lockfile](https://pnpm.io/settings/dependency-resolution#trustlockfile). Bun does not, so do not rely on this elsewhere.
 
 **Bun and uv are on trust.** Renovate can read the npm and pnpm settings, so without them a refresh waits for a person. It cannot read `bunfig.toml` or `[tool.uv]`. If the setting is missing there, a refresh merges releases published minutes ago. Commit it before you adopt the preset.
 
@@ -74,9 +81,11 @@ Check these too. Renovate cannot see them, so a refresh can merge without them b
 | Look for | Do this |
 | --- | --- |
 | `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` | List only exact versions, such as `example-package@1.2.3`. A bare name lifts the release age for every future version. Always write a list, because a single string makes Renovate skip the file, including its catalogs and overrides |
+| `packages`, `catalog` and `overrides` in `pnpm-workspace.yaml` | Make `packages:` a list or leave it out, never empty. Quote every value in `catalog` and `overrides`. Otherwise Renovate skips the file but still accepts its release age |
 | `packageExtensions` in `pnpm-workspace.yaml` | Use only the version formats [allowed below](#lockfile-refreshes) |
 | Workspace members under a [path Renovate ignores](#local-exceptions), such as `examples/` or `tests/` | They share the lockfile, so a refresh moves their packages. Use only the version formats allowed below, or stop ignoring the path |
 | `override-dependencies` under `[tool.uv]` | Use only `==` and `~=` |
+| Git or URL entries under `[tool.uv.sources]` in the root of a uv workspace | They also apply to members, where Renovate sees an ordinary package. Declare the source in each member that uses it instead |
 
 ### What happens
 
@@ -104,7 +113,8 @@ A refresh moves every package, direct and indirect, to the newest version its ra
 
 It merges itself only when Renovate recognizes everything below as safe. Anything else waits for a person.
 
-- **Release age.** npm has one `min-release-age` line of three or more in the `.npmrc` beside the lockfile, with no `before`, `min-release-age-exclude` or `[section]` line. pnpm has both settings from the table. The pinned version enforces them.
+- **Release age.** npm has one `min-release-age` line of three or more in the `.npmrc` beside the lockfile, with no `before`, `min-release-age-exclude` or `[section]` line. pnpm has both settings from the table. The [package manager version](#before-you-adopt-it) enforces them.
+- **Bun workspaces.** No pattern in `workspaces` starts with `./` or `!`, or ends with `/`. Bun updates the members behind such a pattern, but Renovate does not find them.
 - **Versions.** Every dependency, peer dependency, override, resolution and catalog entry uses one of these formats:
 
 | Manager | Allowed | Examples that wait |

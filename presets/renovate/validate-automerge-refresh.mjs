@@ -37,6 +37,7 @@ const workspaces = { workspaces: ['packages/*'], packageManager: 'npm@11.10.0' }
 const siblings = range => ({ 'packages/a/package.json': manifest({ sibling: range, stable: '^1.2.0' }), 'packages/b/package.json': { name: 'sibling' } });
 const catalog = range => pnpm(`${age}catalog:\n  stable: '${range}'\n`, { stable: 'catalog:', local: 'workspace:*' });
 const source = value => python('plain~=1.1', 'uv.lock', `[tool.uv.sources]\nplain = ${value}\n`);
+const devEngines = (...tools) => ({ devEngines: { packageManager: tools.map(([name, version]) => ({ name, version })) } });
 const git = 'github:owner/repo#1.0.0';
 
 /** Label, repository, manager and whether its refresh may merge itself. */
@@ -60,6 +61,19 @@ export const refreshCases = [
   ['safe peers and overrides', npmExtra({ peerDependencies: { noisy: '^1.0.0' }, overrides: { noisy: '1.0.0', stable: { zero: '~0.5.1' } }, resolutions: { noisy: '^1.0.0' } }), 'npm', true],
   ['tools that are not in the tree', npmExtra({ engines: { node: '>=24', npm: '>=11.10.0' }, volta: { node: '24.0.0' }, devEngines: { runtime: { name: 'node', version: '>=24' } } }), 'npm', true],
 
+  ...['neverBuiltDependencies', 'patchedDependencies', 'peerDependencyRules'].map(key => [`pnpm ${key}`, pnpm(undefined, undefined, { packageManager: 'pnpm@10.17.0', pnpm: { [key]: {} } }), 'npm', true]),
+  ['npm and pnpm in devEngines', npm(undefined, undefined, devEngines(['npm', '^11.10.0'], ['pnpm', '^10.17.0'])), 'npm', true],
+
+  // Renovate does not find the members of a Bun workspace behind these patterns, but Bun does.
+  ...[[['packages/*'], true], [['./packages/*'], false], [['packages/a/'], false], [['packages/*', '!packages/b'], false]].flatMap(([patterns, merges]) => [patterns, { packages: patterns }].map(value => [
+    `Bun workspaces ${JSON.stringify(value)}`, { ...bun({}, { workspaces: value }), 'packages/a/package.json': manifest({ stable: '^1.2.0' }) }, 'bun', merges,
+  ])),
+  // Renovate ignores a range in packageManager and picks a version from the lockfile.
+  ...['^11.10.0', '>=11.10.0', '12'].map(range => [`npm@${range}`, npm(undefined, undefined, { packageManager: `npm@${range}` }), 'npm', false]),
+  ...['^10.17.0', '>=12.3.0', '~11.0.4'].map(range => [`pnpm@${range}`, pnpm(undefined, undefined, { packageManager: `pnpm@${range}` }), 'npm', false]),
+  // Renovate reads the last entry and runs the first.
+  ['npm twice in devEngines', npm(undefined, undefined, devEngines(['npm', '10.9.0'], ['npm', '11.10.0'])), 'npm', false],
+  ['pnpm twice in devEngines', pnpm(undefined, undefined, devEngines(['pnpm', '10.16.0'], ['pnpm', '10.17.0'])), 'npm', false],
   // Ranges that can reach another major, or another minor below 1.0.0.
   ...['>=1.0.0 <2.0.0 || >=3.0.0', '^1.0.0 || *', '1.0.0 - *', '<3.0.0', '^1.2.0 || ^2.0.0', '>=1.2.0', '1', '1.x', '*', '', 'latest', 'npm:stable@*', git, `github:owner/repo#${'a'.repeat(40)}`, 'https://example.com/stable.tgz'].flatMap(range => [
     [`npm "${range}"`, npm({ stable: range }), 'npm', false], [`Bun "${range}"`, bun({ stable: range }), 'bun', false],
@@ -99,6 +113,7 @@ export const refreshCases = [
   ['npm without a version', npm(undefined, undefined, {}), 'npm', false],
   ['pnpm without a version', pnpm(undefined, undefined, {}), 'npm', false],
   ['Volta runs an older npm', npmExtra({ volta: { node: '24.0.0', npm: '10.9.0' } }), 'npm', false],
+  ['Volta runs an older pnpm', pnpm(undefined, undefined, { packageManager: 'pnpm@10.17.0', volta: { node: '24.0.0', pnpm: '9.15.0' } }), 'npm', false],
   // Not an approved package manager.
   ['Cargo', cargo, 'cargo', false],
   ['PDM', python(undefined, 'pdm.lock'), 'pep621', false],
@@ -160,7 +175,7 @@ async function checkMerging(config) {
 async function checkLocalRules(adopt) {
   const merges = async (overrides, files = bun()) => Object.values(await refreshes(await adopt('automerge', overrides), files))[0]?.automerge;
   const rule = (match, settings = { automerge: false }) => ({ packageRules: [{ ...match, ...settings }] });
-  assert.equal(await merges({ lockFileMaintenance: { automerge: false } }), false);
+  for (const files of [bun(), python()]) assert.equal(await merges({ lockFileMaintenance: { automerge: false } }, files), false);
   assert.equal(await merges({ lockFileMaintenance: { enabled: false } }), undefined);
   assert.equal(await merges(rule({ matchManagers: ['bun'] })), false);
   // A version set in the Renovate config wins over the one in package.json.
