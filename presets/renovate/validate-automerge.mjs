@@ -22,7 +22,7 @@ function checkSettings(config, routine) {
   const allowed = config.packageRules.filter(rule => rule.automerge);
   const isRefresh = rule => rule.matchUpdateTypes?.includes('lockFileMaintenance');
   const refresh = allowed.filter(isRefresh);
-  assert.deepEqual(refresh.map(rule => [rule.matchUpdateTypes, rule.matchManagers, rule.matchJsonata.length]), [[['lockFileMaintenance'], ['npm', 'bun', 'pep621'], 1]]);
+  assert.deepEqual(refresh.map(rule => [rule.matchUpdateTypes, rule.matchManagers, rule.matchJsonata.length]), [[['lockFileMaintenance'], ['npm', 'bun'], 1], [['lockFileMaintenance'], ['pep621'], 1]]);
   const on = allowed.filter(rule => !isRefresh(rule));
   assert.equal(on.length, 2);
   for (const rule of on) {

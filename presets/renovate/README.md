@@ -32,13 +32,13 @@ Replace `<commit>` with the reviewed 40-character commit SHA from this repositor
 | PDM | None checked here. [Turn automerge off](#check-before-adopting) | | | No |
 | Poetry, pip requirements | | | Never | No |
 
-Pin the package manager version in the repository, because older versions ignore these settings. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. Current pnpm also [rechecks versions already in the lockfile](https://pnpm.io/settings/dependency-resolution#trustlockfile). Bun does not, so do not rely on this elsewhere.
+Pin the package manager version in the repository, because older versions ignore these settings. For npm and pnpm, a refresh merges itself only when Renovate can see such a version, in `packageManager`, `devEngines`, `engines` or Renovate's own [`constraints`](https://docs.renovatebot.com/configuration-options/#constraints). Use one version, such as `npm@11.10.0`, or a range that starts with `^`, `~` or `>=` and stays inside the versions above. Renovate cannot use a version set only in Volta, mise or `.tool-versions` here. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. Current pnpm also [rechecks versions already in the lockfile](https://pnpm.io/settings/dependency-resolution#trustlockfile). Bun does not, so do not rely on this elsewhere.
 
 **Bun and uv are on trust.** Renovate can read the npm and pnpm settings, so without them a refresh waits for a person. It cannot read `bunfig.toml` or `[tool.uv]`. If the setting is missing there, a refresh merges releases published minutes ago. Commit it before you adopt the preset.
 
 Without the npm setting, Renovate passes `--before` but [retries without it](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/manager/npm/post-update/npm.ts) when npm finds no version old enough.
 
-**Bun applications** must declare exact versions. Renovate cannot read `bun.lock`, and `bun install` moves a range to the newest version it allows. Replace each range with the version in `bun.lock` and set `exact = true` under `[install]`. Until then, Renovate skips updates and security fixes that a range already allows. Published libraries should keep their ranges. Those updates never merge themselves.
+**Bun applications** must declare exact versions. Renovate cannot read `bun.lock`, and `bun install` moves a range to the newest version it allows. Replace each range with the version in `bun.lock` and set `exact = true` under `[install]`. Until then, Renovate skips updates and security fixes that a range already allows. Published libraries should keep their ranges. Updates that rewrite a range never merge themselves, but a lockfile refresh can.
 
 ### Check before adopting
 
@@ -49,6 +49,8 @@ Some setups let one approved update change something else too. The preset cannot
 | A package that members of a pnpm workspace declare with different ranges or lock at different versions. Both are listed under `importers` in `pnpm-lock.yaml` | Updating one member can move the others, even across a major |
 | A pnpm `catalog:` reference inside `overrides` or `peerDependencies` | Updating the catalog also changes the override or peer range |
 | An npm override that starts with `$`, such as `"example-package": "$example-package"` | Updating the dependency also changes the override |
+
+To make a package manual:
 
 ```json
 {
@@ -67,6 +69,15 @@ Keep `groupName`. Without it, the package stays in the routine PR and stops that
 
 For PDM, replace the `matchPackageNames` line with `"matchManagers": ["pep621"]`. This also makes uv projects in the same repository manual.
 
+Check these too. Renovate cannot see them, so a refresh can merge without them being checked:
+
+| Look for | Do this |
+| --- | --- |
+| `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` | List only exact versions, such as `example-package@1.2.3`. A bare name lifts the release age for every future version. Always write a list, because a single string makes Renovate skip the file, including its catalogs and overrides |
+| `packageExtensions` in `pnpm-workspace.yaml` | Use only the version formats [allowed below](#lockfile-refreshes) |
+| Workspace members under a [path Renovate ignores](#local-exceptions), such as `examples/` or `tests/` | They share the lockfile, so a refresh moves their packages. Use only the version formats allowed below, or stop ignoring the path |
+| `override-dependencies` under `[tool.uv]` | Use only `==` and `~=` |
+
 ### What happens
 
 | Update | Result |
@@ -79,17 +90,40 @@ For PDM, replace the `matchPackageNames` line with `"matchManagers": ["pep621"]`
 | Container images | One PR for review |
 | Majors and package overrides | Wait for approval in the Dependency Dashboard |
 | Lockfile refreshes for npm, pnpm, Bun and uv | One PR per manager each Monday, merged when green |
-| Lockfile refreshes for other managers, or that fail a condition below | One PR per manager each Monday for review, with a pending `renovate/stability-days` status |
+| Lockfile refreshes for other managers, or that [fail a condition](#lockfile-refreshes) | One PR per manager each Monday for review, with a pending `renovate/stability-days` status |
 
-- **Lockfile refreshes** move every package, direct and indirect, to the newest version its range allows. This is what replaces vulnerable indirect packages. The first one can be large. A refresh merges itself only when:
-  - npm has `min-release-age` of three or more in the `.npmrc` beside the lockfile, or pnpm has both settings from the table.
-  - Every direct dependency has an upper bound, such as `^1.2.0`, `~=1.2` or `>=1.2,<2`. A refresh could otherwise take a new major without approval. `uv add` writes `>=1.2` by default, so most uv projects need upper bounds first.
-  - No direct dependency comes from Git, where no release age applies.
 - **Cargo refreshes** open for review because Cargo ignores its age setting before Rust 1.100, but a refresh is still the only way to replace vulnerable indirect crates.
 - **Merging.** Renovate merges the PR itself instead of using [GitHub auto-merge](https://docs.renovatebot.com/configuration-options/#platformautomerge), which ignores failures in checks that are not required. It never merges in the run that opened the PR.
-- **Timing.** Refreshes open on Mondays and other PRs on Tuesdays, Pacific time, so they rarely make each other out of date. Merges can happen on any later run, and the hosted app [may run only once a day](https://docs.renovatebot.com/mend-hosted/job-scheduling/). Where a merge deploys to production, set a wide [`automergeSchedule`](https://docs.renovatebot.com/configuration-options/#automergeschedule), such as `["* 8-16 * * 1-4"]`. It covers refreshes too.
+- **Timing.** Refreshes open on Mondays and other PRs on Tuesdays, Pacific time, so they rarely make each other out of date. Merges can happen on any later run, and the hosted app [may run only once a day](https://docs.renovatebot.com/mend-hosted/job-scheduling/). Renovate merges only a branch that is up to date and green, so if `main` moves between every two runs, a PR can keep rebasing without merging. Where a merge deploys to production, set a wide [`automergeSchedule`](https://docs.renovatebot.com/configuration-options/#automergeschedule), such as `["* 8-16 * * 1-4"]`. It covers refreshes too. It must include times when Renovate actually runs, or nothing merges.
 - **Security fixes** open on the next run, any day, each in its own PR. They follow the same merge rules and wait three days, held by a pending `renovate/stability-days` status. The package manager's own age setting can also fail the lockfile update until the fix is old enough. To take a fix sooner, exempt that version in the package manager and merge by hand.
 - **Undated releases** from npm, crates.io and PyPI wait for a person.
+
+### Lockfile refreshes
+
+A refresh moves every package, direct and indirect, to the newest version its range allows. This is what replaces vulnerable indirect packages. The first one can be large.
+
+It merges itself only when Renovate recognizes everything below as safe. Anything else waits for a person.
+
+- **Release age.** npm has one `min-release-age` line of three or more in the `.npmrc` beside the lockfile, with no `before`, `min-release-age-exclude` or `[section]` line. pnpm has both settings from the table. The pinned version enforces them.
+- **Versions.** Every dependency, peer dependency, override, resolution and catalog entry uses one of these formats:
+
+| Manager | Allowed | Examples that wait |
+| --- | --- | --- |
+| npm, pnpm, Bun | `1.2.3`, `^1.2.3`, `~1.2.3`, `^0.5.1`, the same behind `npm:name@`, and local references such as `workspace:*` | `>=1.2`, `1.x`, `*`, `^1 \|\| ^2`, `^0`, `latest`, Git and URLs |
+| uv | `==1.2.3`, `~=1.2`, `~=0.5.1`, and path or workspace sources | `>=1.2,<2`, `==1.*`, `~=0.5`, Git and URLs |
+
+`uv add` writes `>=1.2`, so most uv projects need changes first. In pnpm and Bun workspaces, declare siblings with `workspace:`, because pnpm can install a plain `"*"` from the registry. A package you [ignore](https://docs.renovatebot.com/configuration-options/#ignoredeps) or disable in Renovate also makes refreshes wait, because a refresh would move it.
+
+These formats keep each direct dependency within one major, or one minor below 1.0.0. They do not cover indirect packages. A parent package can declare any range it likes, so a refresh can bring in a new major of something you never declared.
+
+### Turn merging off
+
+| To stop | Add |
+| --- | --- |
+| Lockfile refreshes | `"lockFileMaintenance": { "automerge": false }` |
+| Everything, including security fixes | `"packageRules": [{ "matchFileNames": ["**"], "automerge": false }]` |
+
+A top-level `"automerge": false` stops nothing. The preset already sets it and then allows specific updates, so it cannot tell that you set it too. A rule with `"matchPackageNames": ["*"]` stops updates but not refreshes, because a refresh has no package name.
 
 ### When a package breaks
 
@@ -105,7 +139,7 @@ Give it its own PR so the rest can merge. This also works for a large first PR.
 
 ### Hold a package
 
-Use this for packages that need a person every time, such as login, payment and database packages. It takes two steps, because a package rule does not reach a lockfile refresh.
+Use this for packages that need a person every time, such as login, payment and database packages. It takes two steps, because a package rule does not reach a [lockfile refresh](#lockfile-refreshes).
 
 1. **Declare an exact version** everywhere the package appears, including every workspace member and catalog. A refresh moves any range, in every manager. Write `"1.2.3"` in `package.json`, `==1.2.3` for uv and `=1.2.3` in `Cargo.toml`.
 2. **Turn automerge off.** Security PRs ignore dashboard approval, so approval alone does not hold them.
@@ -133,7 +167,7 @@ An exact version holds only the copy you declare. If another package also depend
 
 ### A stricter release age
 
-Set it in both places, or security fixes still merge after three days. Raise the package manager's setting to match. Per-package ages do not apply to security fixes.
+Set it in both places, or security fixes still merge after three days. Raise the package manager's setting too. Lockfile refreshes follow only that one, so without it they still take three-day-old releases. Per-package ages do not apply to security fixes or refreshes.
 
 ```json
 {

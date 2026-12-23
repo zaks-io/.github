@@ -3,18 +3,19 @@ import { mock } from 'node:test';
 import { calcLimit } from 'renovate/dist/workers/global/limits.js';
 import { isScheduledNow } from 'renovate/dist/workers/repository/update/branch/schedule.js';
 import { computeInternalChecksStatus } from 'renovate/dist/workers/repository/update/branch/status-checks.js';
-import { github, propose } from './automerge-fixtures.mjs';
+import { github, merging, propose } from './automerge-fixtures.mjs';
 import { run, tryMerge } from './validate-automerge-merging.mjs';
 
 const manifest = (dependencies, extra = {}) => ({ name: 'app', dependencies, ...extra });
-const npm = (dependencies = { stable: '^1.2.0' }, npmrc = 'min-release-age=3\n') => ({
-  'package.json': manifest(dependencies), 'package-lock.json': { lockfileVersion: 3, packages: {} }, '.npmrc': npmrc,
+const npm = (dependencies = { stable: '^1.2.0' }, npmrc = 'min-release-age=3\n', extra = { packageManager: 'npm@11.10.0' }) => ({
+  'package.json': manifest(dependencies, extra), 'package-lock.json': { lockfileVersion: 3, packages: {} }, '.npmrc': npmrc,
 });
-const pnpm = (settings = 'minimumReleaseAge: 4320\nminimumReleaseAgeStrict: true\n', dependencies = { stable: '^1.2.0' }) => ({
-  'package.json': manifest(dependencies), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", 'pnpm-workspace.yaml': `packages: ['packages/*']\n${settings}`,
+const age = 'minimumReleaseAge: 4320\nminimumReleaseAgeStrict: true\n';
+const pnpm = (settings = age, dependencies = { stable: '^1.2.0' }, extra = { packageManager: 'pnpm@10.17.0' }) => ({
+  'package.json': manifest(dependencies, extra), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", 'pnpm-workspace.yaml': `packages: ['packages/*']\n${settings}`,
 });
-const bun = (dependencies = { stable: '^1.2.0' }) => ({ 'package.json': manifest(dependencies), 'bun.lock': '{}' });
-const python = (dependency = 'plain>=1.1.0,<2', lock = 'uv.lock', extra = '') => ({
+const bun = (dependencies = { stable: '^1.2.0' }, extra) => ({ 'package.json': manifest(dependencies, extra), 'bun.lock': '{}' });
+const python = (dependency = 'plain~=1.1', lock = 'uv.lock', extra = '') => ({
   'pyproject.toml': `[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["${dependency}"]\n[build-system]\nrequires = ["hatchling"]\n${extra}`,
   [lock]: lock === 'uv.lock' ? 'version = 1\n' : '[[package]]\nname = "plain"\nversion = "1.1.0"\n',
 });
@@ -31,42 +32,82 @@ async function refreshes(config, files) {
   }));
 }
 
+const npmExtra = extra => npm(undefined, undefined, { packageManager: 'npm@11.10.0', ...extra });
+const workspaces = { workspaces: ['packages/*'], packageManager: 'npm@11.10.0' };
+const siblings = range => ({ 'packages/a/package.json': manifest({ sibling: range, stable: '^1.2.0' }), 'packages/b/package.json': { name: 'sibling' } });
+const catalog = range => pnpm(`${age}catalog:\n  stable: '${range}'\n`, { stable: 'catalog:', local: 'workspace:*' });
+const source = value => python('plain~=1.1', 'uv.lock', `[tool.uv.sources]\nplain = ${value}\n`);
+const git = 'github:owner/repo#1.0.0';
+
+/** Label, repository, manager and whether its refresh may merge itself. */
+export const refreshCases = [
+  ['npm', npm(), 'npm', true],
+  ['npm, longer age and Windows line endings', npm(undefined, 'fund=false\r\nmin-release-age = 14\r\n'), 'npm', true],
+  ['npm workspace with a sibling', { ...npm({}, undefined, workspaces), ...siblings('*') }, 'npm', true],
+  ['a package without a lockfile changes nothing', { ...npm(), 'demo/package.json': manifest({ stable: '^1.2.0' }) }, 'npm', true],
+  ['pnpm', pnpm(), 'npm', true],
+  ['pnpm catalog', catalog('^1.2.0'), 'npm', true],
+  ['pnpm workspace with a sibling', { ...pnpm(), ...siblings('workspace:*') }, 'npm', true],
+  ['pnpm build script settings', pnpm(undefined, undefined, { packageManager: 'pnpm@10.17.0', pnpm: { onlyBuiltDependencies: ['stable'] } }), 'npm', true],
+  ['Bun', bun(), 'bun', true],
+  ['uv', python(), 'pep621', true],
+  ['uv workspace', { ...python('member', 'uv.lock', '[tool.uv.sources]\nmember = { workspace = true }\n[tool.uv.workspace]\nmembers = ["member"]\n'), 'member/pyproject.toml': '[project]\nname = "member"\nversion = "1"\ndependencies = ["plain~=1.1"]\n' }, 'pep621', true],
+  ...['^0.5.1', '~0.5'].flatMap(range => [[`npm "${range}"`, npm({ zero: range }), 'npm', true], [`Bun "${range}"`, bun({ zero: range }), 'bun', true]]),
+  ...['1.2.0', '1.2.0-beta.1', '^1', '~1.2', '~1.2.0', 'npm:stable@^1.2.0', 'npm:@scope/stable@1.2.0', 'file:../stable'].flatMap(range => [
+    [`npm "${range}"`, npm({ stable: range }), 'npm', true], [`Bun "${range}"`, bun({ stable: range }), 'bun', true],
+  ]),
+  ...['plain==1.1.0', "plain[extra] == 1.1.0 ; python_version > '3.12'", 'plain~=1.1.0', 'zero~=0.5.1'].map(dependency => [`uv "${dependency}"`, python(dependency), 'pep621', true]),
+  ['safe peers and overrides', npmExtra({ peerDependencies: { noisy: '^1.0.0' }, overrides: { noisy: '1.0.0', stable: { zero: '~0.5.1' } }, resolutions: { noisy: '^1.0.0' } }), 'npm', true],
+  ['tools that are not in the tree', npmExtra({ engines: { node: '>=24', npm: '>=11.10.0' }, volta: { node: '24.0.0' }, devEngines: { runtime: { name: 'node', version: '>=24' } } }), 'npm', true],
+
+  // Ranges that can reach another major, or another minor below 1.0.0.
+  ...['>=1.0.0 <2.0.0 || >=3.0.0', '^1.0.0 || *', '1.0.0 - *', '<3.0.0', '^1.2.0 || ^2.0.0', '>=1.2.0', '1', '1.x', '*', '', 'latest', 'npm:stable@*', git, `github:owner/repo#${'a'.repeat(40)}`, 'https://example.com/stable.tgz'].flatMap(range => [
+    [`npm "${range}"`, npm({ stable: range }), 'npm', false], [`Bun "${range}"`, bun({ stable: range }), 'bun', false],
+  ]),
+  ...['0.x', '^0', '~0'].flatMap(range => [[`npm "${range}"`, npm({ zero: range }), 'npm', false], [`Bun "${range}"`, bun({ zero: range }), 'bun', false]]),
+  ...['plain>=1.1.0,<4', 'plain @ https://example.com/~user/plain.whl', 'plain>=1.1.0', 'plain', 'plain!=1.1.0', 'plain==1.*', 'zero~=0.5', 'plain<2,>=1.1.0'].map(dependency => [`uv "${dependency}"`, python(dependency), 'pep621', false]),
+  // Every place that can change the tree counts, not only dependencies.
+  ...['peerDependencies', 'overrides', 'resolutions'].flatMap(field => ['>=1.0.0', git].flatMap(range => [
+    [`npm ${field} "${range}"`, npmExtra({ [field]: { x: range } }), 'npm', false], [`Bun ${field} "${range}"`, bun(undefined, { [field]: { x: range } }), 'bun', false],
+  ])),
+  ...['>=1.0.0', git].flatMap(range => [
+    [`pnpm.overrides "${range}"`, pnpm(undefined, undefined, { packageManager: 'pnpm@10.17.0', pnpm: { overrides: { x: range } } }), 'npm', false],
+    [`pnpm workspace overrides "${range}"`, pnpm(`${age}overrides:\n  x: '${range}'\n`), 'npm', false],
+  ]),
+  ['nested npm override', npmExtra({ overrides: { stable: { x: '>=1.0.0' } } }), 'npm', false],
+  ['pnpm packageExtensions', pnpm(undefined, undefined, { packageManager: 'pnpm@10.17.0', pnpm: { packageExtensions: {} } }), 'npm', false],
+  ['pnpm catalog without an upper bound', catalog('>=1.2.0'), 'npm', false],
+  ['Bun catalog without an upper bound', bun({ stable: 'catalog:' }, { catalog: { stable: '>=1.2.0' } }), 'bun', false],
+  // pnpm takes a sibling from the registry unless it is declared with workspace:.
+  ['pnpm sibling without workspace:', { ...pnpm(undefined, undefined, { ...workspaces, packageManager: 'pnpm@10.17.0' }), ...siblings('*') }, 'npm', false],
+  ['uv with several sources', source('[{ url = "https://example.com/plain.whl", marker = "sys_platform == \'linux\'" }, { path = "../plain", marker = "sys_platform != \'linux\'" }]'), 'pep621', false],
+  ['uv from a URL', source('{ url = "https://example.com/plain.whl" }'), 'pep621', false],
+  ['uv from a Git tag', source('{ git = "https://github.com/owner/repo", tag = "1.0.0" }'), 'pep621', false],
+  ['uv from a Git branch', source('{ git = "https://github.com/owner/repo", branch = "main" }'), 'pep621', false],
+  // The release age is missing, too short, overruled, or in a place the package manager does not read.
+  ...['fund=false\n', 'min-release-age=2\n', '#min-release-age=3\n', 'min-release-age=3\nmin-release-age=0\n', 'min-release-age=3\n"min-release-age"=0\n', 'min-release-age=3\nbefore=2099-01-01\n', 'min-release-age=3\nmin-release-age-exclude[]=stable\n', '[section]\nmin-release-age=3\n'].map(npmrc => [`.npmrc ${JSON.stringify(npmrc)}`, npm(undefined, npmrc), 'npm', false]),
+  ['npm, setting only in the parent directory', { '.npmrc': 'min-release-age=3\n', 'web/package.json': manifest({}, { packageManager: 'npm@11.10.0' }), 'web/package-lock.json': { lockfileVersion: 3, packages: {} } }, 'npm', false],
+  ['npm, unreadable lockfile without the setting', { ...npm(undefined, ''), 'package-lock.json': {} }, 'npm', false],
+  ...['', 'minimumReleaseAge: 1440\nminimumReleaseAgeStrict: true\n', 'minimumReleaseAge: 4320\n'].map(settings => [`pnpm ${JSON.stringify(settings)}`, pnpm(settings), 'npm', false]),
+  // The package manager version must enforce the setting. A range counts only when all of it does.
+  ...[['npm', npm, ['11.10.0', '11.21.3', '12.0.0'], ['10.9.0', '11.9.9']], ['pnpm', pnpm, ['10.17.0', '11.0.4', '11.10.0', '12.3.0', '13.0.0', '12.30.1+sha512.abc'], ['9.15.0', '10.16.0', '11.0.3', '12.2.9']]].flatMap(([tool, repo, good, bad]) => [
+    ...good.map(version => [version, true]), ...bad.map(version => [version, false]),
+  ].map(([version, merges]) => [`${tool}@${version}`, repo(undefined, undefined, { packageManager: `${tool}@${version}` }), 'npm', merges])),
+  ...[['npm', npm, ['>=11.10.0', '^11.10.0', '12'], ['>=10', '>=7', '11', '11.x', '*']], ['pnpm', pnpm, ['^10.17.0', '^11.0.4', '>=12.3.0'], ['>=10.17.0', '10', '^11.0.0', '12', '>=9']]].flatMap(([tool, repo, good, bad]) => [
+    ...good.map(range => [range, true]), ...bad.map(range => [range, false]),
+  ].map(([range, merges]) => [`${tool} engines "${range}"`, repo(undefined, undefined, { engines: { [tool]: range } }), 'npm', merges])),
+  ['npm without a version', npm(undefined, undefined, {}), 'npm', false],
+  ['pnpm without a version', pnpm(undefined, undefined, {}), 'npm', false],
+  ['Volta runs an older npm', npmExtra({ volta: { node: '24.0.0', npm: '10.9.0' } }), 'npm', false],
+  // Not an approved package manager.
+  ['Cargo', cargo, 'cargo', false],
+  ['PDM', python(undefined, 'pdm.lock'), 'pep621', false],
+  ['Yarn', { 'package.json': manifest({ stable: '1.2.0' }), 'yarn.lock': '# yarn lockfile v1\n', '.npmrc': 'min-release-age=3\n' }, 'npm', false],
+  ['two lockfiles', { ...npm(), ...pnpm() }, 'npm', false],
+];
+
 async function checkWhichMerge(config) {
-  const workspace = { ...npm(), 'package.json': manifest({}, { workspaces: ['packages/*'] }), 'packages/a/package.json': manifest({ stable: '^1.2.0' }) };
-  const catalog = range => pnpm(`minimumReleaseAge: 4320\nminimumReleaseAgeStrict: true\ncatalog:\n  stable: '${range}'\n`, { stable: 'catalog:', local: 'workspace:*' });
-  const source = value => python('plain', 'uv.lock', `[tool.uv.sources]\nplain = ${value}\n`);
-  for (const [label, files, manager, merges] of [
-    ['npm', npm(), 'npm', true],
-    ['npm, longer age and Windows line endings', npm(undefined, 'fund=false\r\nmin-release-age = 14\r\n'), 'npm', true],
-    ['npm workspace', workspace, 'npm', true],
-    ['a package without a lockfile changes nothing', { ...npm(), 'demo/package.json': manifest({ stable: '^1.2.0' }) }, 'npm', true],
-    ['pnpm', pnpm(), 'npm', true],
-    ['pnpm catalog', catalog('^1.2.0'), 'npm', true],
-    ['Bun', bun(), 'bun', true],
-    ['uv', python(), 'pep621', true],
-    ['uv, upper bound first', python('plain<2,>=1.1.0'), 'pep621', true],
-    ['uv workspace member', source('{ workspace = true }'), 'pep621', true],
-    // The release age is missing, too short, or in a place the package manager does not read.
-    ['npm without the setting', npm(undefined, 'fund=false\n'), 'npm', false],
-    ['npm, two days', npm(undefined, 'min-release-age=2\n'), 'npm', false],
-    ['npm, setting commented out', npm(undefined, '#min-release-age=3\n'), 'npm', false],
-    ['npm, setting only in the parent directory', { '.npmrc': 'min-release-age=3\n', 'web/package.json': manifest({}), 'web/package-lock.json': { lockfileVersion: 3, packages: {} } }, 'npm', false],
-    ['npm, unreadable lockfile without the setting', { ...npm(undefined, ''), 'package-lock.json': {} }, 'npm', false],
-    ['pnpm without the setting', pnpm(''), 'npm', false],
-    ['pnpm, one day', pnpm('minimumReleaseAge: 1440\nminimumReleaseAgeStrict: true\n'), 'npm', false],
-    ['pnpm, not strict', pnpm('minimumReleaseAge: 4320\n'), 'npm', false],
-    // Not an approved package manager.
-    ['Cargo', cargo, 'cargo', false],
-    ['PDM', python(undefined, 'pdm.lock'), 'pep621', false],
-    ['Yarn', { 'package.json': manifest({ stable: '1.2.0' }), 'yarn.lock': '# yarn lockfile v1\n', '.npmrc': 'min-release-age=3\n' }, 'npm', false],
-    ['two lockfiles', { ...npm(), ...pnpm() }, 'npm', false],
-    // The refresh could cross a major or pull new code from Git.
-    ...['>=1.2.0', '*', '', 'latest', 'github:owner/repo#1.0.0'].map(range => [`npm range "${range}"`, npm({ stable: range }), 'npm', false]),
-    ['pnpm catalog without an upper bound', catalog('>=1.2.0'), 'npm', false],
-    ['Bun without an upper bound', bun({ stable: '>=1.2.0' }), 'bun', false],
-    ...['plain>=1.1.0', 'plain', 'plain!=1.1.0'].map(dependency => [`uv "${dependency}"`, python(dependency), 'pep621', false]),
-    ['uv from Git', source('{ git = "https://github.com/owner/repo", tag = "1.0.0" }'), 'pep621', false],
-  ]) {
+  for (const [label, files, manager, merges] of refreshCases) {
     const branch = (await refreshes(config, files))[manager];
     assert(branch, label);
     assert.equal(branch.automerge, merges, label);
@@ -117,12 +158,28 @@ async function checkMerging(config) {
 }
 
 async function checkLocalRules(adopt) {
-  const merges = async overrides => (await refreshes(await adopt('automerge', overrides), bun())).bun?.automerge;
+  const merges = async (overrides, files = bun()) => Object.values(await refreshes(await adopt('automerge', overrides), files))[0]?.automerge;
+  const rule = (match, settings = { automerge: false }) => ({ packageRules: [{ ...match, ...settings }] });
   assert.equal(await merges({ lockFileMaintenance: { automerge: false } }), false);
   assert.equal(await merges({ lockFileMaintenance: { enabled: false } }), undefined);
-  assert.equal(await merges({ packageRules: [{ matchManagers: ['bun'], automerge: false }] }), false);
-  // Known gap: a rule for one package does not reach the refresh, so a held package must also be declared as an exact version.
-  assert.equal(await merges({ packageRules: [{ matchPackageNames: ['stable'], groupName: null, automerge: false, dependencyDashboardApproval: true }] }), true);
+  assert.equal(await merges(rule({ matchManagers: ['bun'] })), false);
+  // A version set in the Renovate config wins over the one in package.json.
+  assert.equal(await merges({ constraints: { npm: '10.9.0' } }, npm()), false);
+  assert.equal(await merges({ constraints: { npm: '11.10.0' } }, npm(undefined, undefined, {})), true);
+  // A refresh would move a package the repository told Renovate to leave alone.
+  assert.equal(await merges({ ignoreDeps: ['stable'] }), false);
+  assert.equal(await merges(rule({ matchPackageNames: ['stable'] }, { enabled: false })), false);
+  // Known gaps. The preset itself sets automerge to false, so it cannot tell when a repository does too. A rule that matches packages does not reach a refresh, so a held package must also be declared as an exact version.
+  assert.equal(await merges({ automerge: false }), true);
+  assert.deepEqual(merging(await propose(await adopt('automerge', { automerge: false }), bun({ stable: '1.2.0' }))), ['stable']);
+  assert.equal(await merges(rule({ matchPackageNames: ['*'] })), true);
+  assert.equal(await merges(rule({ matchPackageNames: ['stable'] }, { groupName: null, automerge: false, dependencyDashboardApproval: true })), true);
+  // This is the one setting that makes updates, security fixes and refreshes all wait for a person.
+  const config = await adopt('automerge', rule({ matchFileNames: ['**'] }));
+  for (const alerts of [[], [{ name: 'stable', fixed: '1.2.1' }]]) {
+    const branches = Object.values(await propose(config, bun({ stable: '1.2.0' }), { alerts }));
+    assert(branches.length > 1 && branches.every(branch => branch.automerge === false));
+  }
 }
 
 export async function validateRefresh(adopt) {

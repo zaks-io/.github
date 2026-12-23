@@ -74,14 +74,15 @@ const server = createServer((req, res) => {
   }));
 });
 
-const manifest = dependencies => JSON.stringify({ name: 'app', version: '1.0.0', private: true, dependencies });
+const versionOf = tool => execFileSync(tool, ['--version'], { encoding: 'utf8' }).trim().replace(/^uv /, '').split(' ')[0];
+const manifest = (dependencies, tool) => JSON.stringify({ name: 'app', version: '1.0.0', private: true, packageManager: tool && `${tool}@${versionOf(tool)}`, dependencies });
 // The settings are the ones the README asks for. `age` is false to show what the same refresh picks without them.
 const repositories = {
-  npm: (dependencies, age) => ({ 'package.json': manifest(dependencies), 'package-lock.json': '{"lockfileVersion":3,"packages":{}}', '.npmrc': `registry=${url}/\n${age ? 'min-release-age=3\n' : ''}` }),
-  pnpm: (dependencies, age) => ({ 'package.json': manifest(dependencies), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", '.npmrc': `registry=${url}/\n`, 'pnpm-workspace.yaml': `packages: []\n${age ? 'minimumReleaseAge: 4320\nminimumReleaseAgeStrict: true\n' : ''}` }),
+  npm: (dependencies, age) => ({ 'package.json': manifest(dependencies, 'npm'), 'package-lock.json': '{"lockfileVersion":3,"packages":{}}', '.npmrc': `registry=${url}/\n${age ? 'min-release-age=3\n' : ''}` }),
+  pnpm: (dependencies, age) => ({ 'package.json': manifest(dependencies, 'pnpm'), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", '.npmrc': `registry=${url}/\n`, 'pnpm-workspace.yaml': `packages: []\n${age ? 'minimumReleaseAge: 4320\nminimumReleaseAgeStrict: true\n' : ''}` }),
   bun: (dependencies, age) => ({ 'package.json': manifest(dependencies), 'bun.lock': '{ "lockfileVersion": 1, "workspaces": {}, "packages": {} }', 'bunfig.toml': `[install]\nregistry = "${url}/"\n${age ? 'minimumReleaseAge = 259200\n' : ''}` }),
   uv: (dependencies, age) => ({
-    'pyproject.toml': `[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.9"\ndependencies = [${Object.entries(dependencies).map(([name, range]) => `"${name}${range.startsWith('^') ? `>=${range.slice(1)},<${Number(range[1]) + 1}` : `==${range}`}"`)}]\n[tool.uv]\nrequired-version = ">=0.9.17"\n${age ? 'exclude-newer = "3 days"\n' : ''}[[tool.uv.index]]\nurl = "${url}/simple"\ndefault = true\n`,
+    'pyproject.toml': `[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.9"\ndependencies = [${Object.entries(dependencies).map(([name, range]) => `"${name}${range.startsWith('^') ? `~=${range.slice(1, -2)}` : `==${range}`}"`)}]\n[tool.uv]\nrequired-version = ">=0.9.17"\n${age ? 'exclude-newer = "3 days"\n' : ''}[[tool.uv.index]]\nurl = "${url}/simple"\ndefault = true\n`,
     'uv.lock': 'version = 1\nrequires-python = ">=3.9"\n',
   }),
 };
@@ -133,7 +134,6 @@ delete config.toolSettings;
 const tools = process.argv.slice(2);
 assert(tools.length && tools.every(tool => repositories[tool]), `Name at least one of: ${Object.keys(repositories).join(', ')}`);
 for (const tool of tools) {
-  const version = execFileSync(tool, ['--version'], { encoding: 'utf8' }).trim();
   const dependencies = { lib: '^1.0.0', ranged: '^1.0.0', exact: '1.0.0' };
   const guarded = await refresh(config, repositories[tool](dependencies, true));
   assert.deepEqual(guarded, { automerge: true, locked: ['lib@1.1.0', 'indirect@1.1.0', 'ranged@1.1.0', 'exact@1.0.0'], errors: [] }, tool);
@@ -143,7 +143,7 @@ for (const tool of tools) {
   // With it, the refresh must fail instead of taking the young version.
   const blocked = await refresh(config, repositories[tool]({ ...dependencies, young: '^2.0.0' }, true));
   assert.deepEqual([blocked.locked, blocked.errors.length], [[], 1], tool);
-  console.log(`${tool} ${version.replace(/^uv /, '').split(' ')[0]}: held back two-day-old direct and indirect releases, failed when nothing was old enough, kept the exact version`);
+  console.log(`${tool} ${versionOf(tool)}: held back two-day-old direct and indirect releases, failed when nothing was old enough, kept the exact version`);
 }
 server.closeAllConnections();
 server.close();
