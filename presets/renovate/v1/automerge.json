@@ -19,6 +19,13 @@
   "osvVulnerabilityAlerts": true,
   "separateMajorMinor": true,
   "group": { "branchTopic": "{{{replace '^patch-' '' groupSlug}}}" },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* * * * 1"],
+    "branchTopic": "lock-file-maintenance-{{{manager}}}",
+    "commitMessageExtra": "({{{manager}}})",
+    "minimumReleaseAgeBehaviour": "timestamp-required"
+  },
   "packageRules": [
     {
       "matchUpdateTypes": ["major"],
@@ -94,6 +101,17 @@
       "groupName": "routine dependencies",
       "automerge": true,
       "prPriority": 10,
+      "prConcurrentLimit": 0
+    },
+    {
+      "description": "The only rule that lets a lockfile refresh merge itself. Renovate does not know what a refresh will pick, so the package manager must enforce the release age. npm and pnpm must show a setting of at least three days. Renovate cannot see the Bun and uv settings. A direct dependency from Git or without an upper bound keeps the refresh manual, because it could move to unreviewed code or a new major.",
+      "matchManagers": ["npm", "bun", "pep621"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "matchJsonata": [
+        "$not(lockFileMaintenance.automerge = false) and $not($exists(deps[$contains(depType & '', /^(dependencies|devDependencies|optionalDependencies|dependency-groups|project\\..+|tool\\.uv\\..+|.+\\.catalog\\..+)$/) and $not($contains(currentValue & '', /^(workspace|file|link|portal|catalog):/)) and $not(skipReason in ['path-dependency', 'inherited-dependency']) and $not(datasource in ['npm', 'pypi'] and $contains(currentValue & '', /<|==|~|\\^|^\\s*=?\\s*v?\\d/))])) and (manager = 'bun' or (manager = 'pep621' and $count(lockFiles) = 1 and $contains(lockFiles[0], /(^|\\/)uv\\.lock$/)) or (manager = 'npm' and ($count([managerData.npmLock, managerData.pnpmLockFile, managerData.yarnLock]) = 0 or ($count([managerData.npmLock, managerData.pnpmLockFile, managerData.yarnLock]) = 1 and ((managerData.npmrcFileName = $replace(managerData.npmLock, /[^\\/]+$/, '.npmrc') and $contains(npmrc, /(^|\\n)\\s*min-release-age\\s*=\\s*([3-9]|[1-9]\\d+)\\s*(\\n|\\r|$)/)) or (managerData.pnpmMinimumReleaseAge.minimumReleaseAge >= 4320 and managerData.pnpmMinimumReleaseAge.minimumReleaseAgeStrict = true))))))"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "automerge": true,
       "prConcurrentLimit": 0
     },
     {

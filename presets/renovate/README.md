@@ -12,27 +12,29 @@ Replace `<commit>` with the reviewed 40-character commit SHA from this repositor
 - **routine** allows branch creation and updates on Tuesdays from 1 to 5 a.m. Pacific. The [schedule](https://docs.renovatebot.com/configuration-options/#schedule) requires a Renovate run in that window. It allows two concurrent routine PRs and two per hour. Only minor and patch updates to `eslint` and `@eslint/js` are grouped together. Major PRs require [Dependency Dashboard approval](https://docs.renovatebot.com/configuration-options/#dependencydashboardapproval). Keep issues available for the dashboard.
 - Routine releases wait [three days](https://docs.renovatebot.com/configuration-options/#minimumreleaseage) plus Renovate's default buffer where timestamps exist. Releases without timestamps can proceed. Renovate proposes [GitHub Actions SHA pins](https://docs.renovatebot.com/presets-helpers/#helperspingithubactiondigests) and [supported container digest pins](https://docs.renovatebot.com/presets-docker/#dockerpindigests) on separate branches per dependency and tag.
 - **locks** replaces `routine` in the path. It [inherits the same revision](https://docs.renovatebot.com/config-presets/#relative-preset-references) and adds weekly [lockfile refreshes](https://docs.renovatebot.com/configuration-options/#lockfilemaintenance) on separate branches per supported manager. Refreshes run the package manager and can change many transitive dependencies. Check each ecosystem's age controls separately. All presets keep [install scripts disabled](https://docs.renovatebot.com/configuration-options/#ignorescripts) where supported.
-- **automerge** replaces `routine` in the path. It opens one weekly PR of safe updates and merges it after checks pass. It stands alone and does not extend `routine`. Read the next section before adopting it.
+- **automerge** replaces `routine` in the path. Each week it opens one PR of safe updates and refreshes lockfiles, then merges both after checks pass. It stands alone and does not extend `routine`. Read the next section before adopting it.
 
 ## Automerge
 
 ### Before you adopt it
 
 1. **Require a CI check on the default branch.** Use a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging) that names a check covering type checks, tests and a build. Renovate waits when there are no checks, or when one is pending or failed, but it [counts skipped and neutral checks as passed](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/platform/github/index.ts). It cannot tell a test run from a review bot. GitHub also [accepts a required job that was skipped](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks), so the job must always run its tests or fail.
-2. **Set a release age in the package manager.** Renovate's three-day wait covers only the versions Renovate selects. The package manager picks the rest, including new transitive packages, and can pick one published minutes ago.
+2. **Set a release age in the package manager, beside every lockfile.** Renovate's three-day wait covers only the versions Renovate selects. The package manager picks the rest, including everything in a lockfile refresh, and can pick a version published minutes ago. A setting in a parent directory does not protect a nested project with its own lockfile.
 
-| Manager | Commit this setting | Needs | Merges itself when |
-| --- | --- | --- | --- |
-| [pnpm](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) | `minimumReleaseAge: 4320` and `minimumReleaseAgeStrict: true` in `pnpm-workspace.yaml` | `>=10.17 <11`, `>=11.0.4 <12` or `>=12.3` | Exact, or in range and locked |
-| [npm](https://docs.npmjs.com/cli/v11/using-npm/config#min-release-age) | `min-release-age=3` in `.npmrc` | 11.10 | Exact, or in range and locked |
-| [Yarn](https://yarnpkg.com/configuration/yarnrc) | `npmMinimalAgeGate: 4320` in `.yarnrc.yml` | 4.10 | Exact only |
-| [Bun](https://bun.com/docs/pm/cli/install#minimum-release-age) | `minimumReleaseAge = 259200` under `[install]` in `bunfig.toml` | 1.3 | Exact only |
-| [uv](https://docs.astral.sh/uv/reference/settings/#exclude-newer) | `exclude-newer = "3 days"` and `required-version = ">=0.9.17"` under `[tool.uv]` | 0.9.17 | Exact, or in range and locked |
-| [Cargo](https://doc.rust-lang.org/cargo/reference/config.html) | `global-min-publish-age = "3 days"` under `[registry]` in `.cargo/config.toml` | Rust 1.100 | In range and locked |
-| PDM | None checked here. [Turn automerge off](#check-before-adopting) | | |
-| Poetry, pip requirements | | | Never |
+| Manager | Commit this setting | Needs | Updates merge themselves when | Refreshes merge themselves |
+| --- | --- | --- | --- | --- |
+| [pnpm](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) | `minimumReleaseAge: 4320` and `minimumReleaseAgeStrict: true` in `pnpm-workspace.yaml` | `>=10.17 <11`, `>=11.0.4 <12` or `>=12.3` | Exact, or in range and locked | Yes |
+| [npm](https://docs.npmjs.com/cli/v11/using-npm/config#min-release-age) | `min-release-age=3` in `.npmrc` | 11.10 | Exact, or in range and locked | Yes |
+| [Yarn](https://yarnpkg.com/configuration/yarnrc) | `npmMinimalAgeGate: 4320` in `.yarnrc.yml` | 4.10 | Exact only | No |
+| [Bun](https://bun.com/docs/pm/cli/install#minimum-release-age) | `minimumReleaseAge = 259200` under `[install]` in `bunfig.toml` | 1.3 | Exact only | Yes |
+| [uv](https://docs.astral.sh/uv/reference/settings/#exclude-newer) | `exclude-newer = "3 days"` and `required-version = ">=0.9.17"` under `[tool.uv]` | 0.9.17 | Exact, or in range and locked | Yes |
+| [Cargo](https://doc.rust-lang.org/cargo/reference/config.html) | `global-min-publish-age = "3 days"` under `[registry]` in `.cargo/config.toml` | Rust 1.100 | In range and locked | No |
+| PDM | None checked here. [Turn automerge off](#check-before-adopting) | | | No |
+| Poetry, pip requirements | | | Never | No |
 
 Pin the package manager version in the repository, because older versions ignore these settings. Write Yarn's value in minutes, because some 4.10 releases read `"3d"` as three minutes. Current pnpm also [rechecks versions already in the lockfile](https://pnpm.io/settings/dependency-resolution#trustlockfile). Bun does not, so do not rely on this elsewhere.
+
+**Bun and uv are on trust.** Renovate can read the npm and pnpm settings, so without them a refresh waits for a person. It cannot read `bunfig.toml` or `[tool.uv]`. If the setting is missing there, a refresh merges releases published minutes ago. Commit it before you adopt the preset.
 
 Without the npm setting, Renovate passes `--before` but [retries without it](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/manager/npm/post-update/npm.ts) when npm finds no version old enough.
 
@@ -76,10 +78,16 @@ For PDM, replace the `matchPackageNames` line with `"matchManagers": ["pep621"]`
 | Runtimes and package managers | One `toolchain` PR for review |
 | Container images | One PR for review |
 | Majors and package overrides | Wait for approval in the Dependency Dashboard |
-| Lockfile refreshes | Off |
+| Lockfile refreshes for npm, pnpm, Bun and uv | One PR per manager each Monday, merged when green |
+| Lockfile refreshes for other managers, or that fail a condition below | One PR per manager each Monday for review, with a pending `renovate/stability-days` status |
 
+- **Lockfile refreshes** move every package, direct and indirect, to the newest version its range allows. This is what replaces vulnerable indirect packages. The first one can be large. A refresh merges itself only when:
+  - npm has `min-release-age` of three or more in the `.npmrc` beside the lockfile, or pnpm has both settings from the table.
+  - Every direct dependency has an upper bound, such as `^1.2.0`, `~=1.2` or `>=1.2,<2`. A refresh could otherwise take a new major without approval. `uv add` writes `>=1.2` by default, so most uv projects need upper bounds first.
+  - No direct dependency comes from Git, where no release age applies.
+- **Cargo refreshes** open for review because Cargo ignores its age setting before Rust 1.100, but a refresh is still the only way to replace vulnerable indirect crates.
 - **Merging.** Renovate merges the PR itself instead of using [GitHub auto-merge](https://docs.renovatebot.com/configuration-options/#platformautomerge), which ignores failures in checks that are not required. It never merges in the run that opened the PR.
-- **Timing.** PRs open on Tuesdays, Pacific time. Merges can happen on any later run, and the hosted app [may run only once a day](https://docs.renovatebot.com/mend-hosted/job-scheduling/). Where a merge deploys to production, set a wide [`automergeSchedule`](https://docs.renovatebot.com/configuration-options/#automergeschedule), such as `["* 8-16 * * 1-4"]`.
+- **Timing.** Refreshes open on Mondays and other PRs on Tuesdays, Pacific time, so they rarely make each other out of date. Merges can happen on any later run, and the hosted app [may run only once a day](https://docs.renovatebot.com/mend-hosted/job-scheduling/). Where a merge deploys to production, set a wide [`automergeSchedule`](https://docs.renovatebot.com/configuration-options/#automergeschedule), such as `["* 8-16 * * 1-4"]`. It covers refreshes too.
 - **Security fixes** open on the next run, any day, each in its own PR. They follow the same merge rules and wait three days, held by a pending `renovate/stability-days` status. The package manager's own age setting can also fail the lockfile update until the fix is old enough. To take a fix sooner, exempt that version in the package manager and merge by hand.
 - **Undated releases** from npm, crates.io and PyPI wait for a person.
 
@@ -95,7 +103,12 @@ Give it its own PR so the rest can merge. This also works for a large first PR.
 }
 ```
 
-To hold it, turn automerge off too. Security PRs ignore dashboard approval, so approval alone does not hold them.
+### Hold a package
+
+Use this for packages that need a person every time, such as login, payment and database packages. It takes two steps, because a package rule does not reach a lockfile refresh.
+
+1. **Declare an exact version** everywhere the package appears, including every workspace member and catalog. A refresh moves any range, in every manager. Write `"1.2.3"` in `package.json`, `==1.2.3` for uv and `=1.2.3` in `Cargo.toml`.
+2. **Turn automerge off.** Security PRs ignore dashboard approval, so approval alone does not hold them.
 
 ```json
 {
@@ -107,6 +120,14 @@ To hold it, turn automerge off too. Security PRs ignore dashboard approval, so a
       "dependencyDashboardApproval": true
     }
   ]
+}
+```
+
+An exact version holds only the copy you declare. If another package also depends on it, that package can bring in a second, newer copy. Pin that too, with `overrides` for npm, pnpm and Bun or [`constraint-dependencies`](https://docs.astral.sh/uv/reference/settings/#constraint-dependencies) for uv. The held package's own dependencies still move. If they must not, make refreshes manual:
+
+```json
+{
+  "lockFileMaintenance": { "automerge": false }
 }
 ```
 
@@ -131,7 +152,7 @@ Only `automerge` merges PRs. `routine` and `locks` never do. Keep required check
 
 The [npm manager](https://docs.renovatebot.com/modules/manager/npm/) covers npm, pnpm and Yarn.
 The [Bun manager](https://docs.renovatebot.com/modules/manager/bun/) handles direct updates and lock refreshes. Avoid competing lockfiles beside the same manifest.
-[Renovate 45.49.0's Bun manager](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/manager/bun/index.ts) lacks targeted transitive remediation.
+Renovate 45.49.0 has no targeted fixes for indirect npm, pnpm, Yarn or [Bun](https://github.com/renovatebot/renovate/blob/45.49.0/lib/modules/manager/bun/index.ts) packages. The weekly refresh in `automerge` and `locks` picks up a fix only if it is old enough and every parent's range allows it. For a faster fix, tick the refresh in the Dependency Dashboard.
 Audit the resolved tree separately and verify that affected versions actually leave the lockfile.
 
 ## Local exceptions
@@ -139,7 +160,7 @@ Audit the resolved tree separately and verify that affected versions actually le
 All presets use [`:ignoreModulesAndTests`](https://docs.renovatebot.com/presets-default/#ignoremodulesandtests) to skip installed module directories, vendor trees, examples and common test directories. NuGet keeps test projects in scope.
 For deployable examples, copy the preset's [`ignorePaths`](https://docs.renovatebot.com/configuration-options/#ignorepaths) into the consumer and remove `**/examples/**`. Keep other exclusions and any local patterns because this list replaces the inherited list. For NuGet, override `nuget.ignorePaths` separately.
 
-Keep stricter release ages and package rules in the consumer. To stagger a repository, override `schedule` and, for `locks`, `lockFileMaintenance.schedule`.
+Keep stricter release ages and package rules in the consumer. To stagger a repository, override `schedule` and, for `locks` and `automerge`, `lockFileMaintenance.schedule`. Keep the two on different days.
 For example, these local fields move routine updates to Wednesday and retain a seven-day minimum. With `automerge`, use the [stricter example above](#a-stricter-release-age).
 
 ```json
@@ -167,4 +188,10 @@ node_modules/.bin/renovate-config-validator --strict --no-global v1/*.json
 node validate.mjs
 CHECK
 )
+```
+
+`check-refresh-age.mjs` is a separate check that a refresh respects the release age. It runs Renovate's refresh with the real package managers on your `PATH` against a local registry, and proves that the same refresh takes younger releases without the setting. Run it after the command above when you change the refresh rule, the Renovate version or a minimum version in the table.
+
+```sh
+(cd "$work" && node check-refresh-age.mjs npm pnpm bun uv)
 ```

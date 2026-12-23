@@ -4,6 +4,7 @@ import { calcLimit } from 'renovate/dist/workers/global/limits.js';
 import { isScheduledNow } from 'renovate/dist/workers/repository/update/branch/schedule.js';
 import { branchify, bunRepo, extract, merging, names, pnpmRepo, propose, withServer } from './automerge-fixtures.mjs';
 import { validateMerging } from './validate-automerge-merging.mjs';
+import { validateRefresh } from './validate-automerge-refresh.mjs';
 
 const routineGroup = 'routine-dependencies';
 
@@ -16,10 +17,13 @@ function checkSettings(config, routine) {
   // False would make Renovate skip merging whenever it runs outside the schedule.
   assert.equal(config.updateNotScheduled, true);
   assert.equal(config.osvVulnerabilityAlerts, true);
-  assert.equal(config.lockFileMaintenance.enabled, false);
   assert.equal(config.vulnerabilityAlerts.automerge, undefined);
   // Automerge is an allowlist: no rule may turn it on without naming managers, registries, dependency types and versions.
-  const on = config.packageRules.filter(rule => rule.automerge);
+  const allowed = config.packageRules.filter(rule => rule.automerge);
+  const isRefresh = rule => rule.matchUpdateTypes?.includes('lockFileMaintenance');
+  const refresh = allowed.filter(isRefresh);
+  assert.deepEqual(refresh.map(rule => [rule.matchUpdateTypes, rule.matchManagers, rule.matchJsonata.length]), [[['lockFileMaintenance'], ['npm', 'bun', 'pep621'], 1]]);
+  const on = allowed.filter(rule => !isRefresh(rule));
   assert.equal(on.length, 2);
   for (const rule of on) {
     assert.deepEqual(rule.matchManagers, ['npm', 'bun', 'cargo', 'pep621']);
@@ -58,7 +62,7 @@ const everything = {
 };
 
 async function checkCategories(adopt) {
-  const config = await adopt('automerge', { lockFileMaintenance: { enabled: true } });
+  const config = await adopt('automerge');
   const packageFiles = await extract(config, everything);
   // Give every extracted dependency the same safe-looking patch, so only the preset decides what merges.
   for (const { deps } of Object.values(packageFiles).flat()) {
@@ -93,7 +97,9 @@ async function checkCategories(adopt) {
   for (const depType of ['engines', 'packageManager', 'volta', 'devEngines.runtime', 'devEngines.packageManager', 'requires-python']) {
     assert(toolchain.some(upgrade => upgrade.depType === depType), depType);
   }
-  assert(Object.values(branches).some(branch => branch.isLockFileMaintenance && !branch.automerge));
+  // Refreshes open for every manager with a lockfile. None may merge here, because each has Git dependencies, no release age or an unsupported tool.
+  const refreshes = Object.values(branches).filter(branch => branch.isLockFileMaintenance);
+  assert.deepEqual(refreshes.map(branch => [branch.upgrades[0].manager, branch.automerge]).sort(), [['bun', false], ['cargo', false], ['npm', false], ['pep621', false]]);
 }
 
 async function checkVersions(adopt) {
@@ -202,5 +208,6 @@ export async function validateAutomerge(adopt) {
     await checkVersions(adopt);
     await checkLocalRules(adopt);
     await validateMerging(adopt);
+    await validateRefresh(adopt);
   });
 }

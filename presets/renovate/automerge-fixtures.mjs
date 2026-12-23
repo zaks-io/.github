@@ -154,5 +154,5 @@ export function pnpmRepo(dependencies, versions, extra = {}) {
 export const bunRepo = dependencies => ({ 'package.json': { name: 'app', dependencies }, 'bun.lock': '{}' });
 
 export const names = branch => branch?.upgrades.map(upgrade => `${upgrade.depName}@${upgrade.newVersion}`).sort();
-/** Every update allowed to merge itself. One update that is not allowed holds its whole branch, so check them one by one. */
-export const merging = branches => [...new Set(Object.values(branches).flatMap(branch => branch.upgrades).filter(upgrade => upgrade.automerge).map(upgrade => upgrade.depName))].sort();
+/** Every package update allowed to merge itself. One update that is not allowed holds its whole branch, so check them one by one. Lockfile refreshes name no package and are tested on their own. */
+export const merging = branches => [...new Set(Object.values(branches).flatMap(branch => branch.upgrades).filter(upgrade => upgrade.automerge && !upgrade.isLockFileMaintenance).map(upgrade => upgrade.depName))].sort();
