@@ -4,8 +4,9 @@ import { mock } from 'node:test';
 import { calcLimit } from 'renovate/dist/workers/global/limits.js';
 import { doAutoReplace } from 'renovate/dist/workers/repository/update/branch/auto-replace.js';
 import { isScheduledNow } from 'renovate/dist/workers/repository/update/branch/schedule.js';
+import { getPlatformPrOptions } from 'renovate/dist/workers/repository/update/pr/index.js';
 import { getPrNotes } from 'renovate/dist/workers/repository/update/pr/body/notes.js';
-import { branchify, commits, extract, pnpmRepo, propose } from './automerge-fixtures.mjs';
+import { branchify, commits, distant, extract, pnpmRepo, propose } from './automerge-fixtures.mjs';
 import { run, tryMerge } from './validate-automerge-merging.mjs';
 
 const datasource = 'custom.renovate-preset';
@@ -31,6 +32,7 @@ async function checkWhenOpened(config) {
     ['two preset commits behind', first, [head]],
     ['only other files changed since', second, []],
     ['at main', head, []],
+    ['too many changed files for GitHub to list', distant, [head]],
     ['not a commit on GitHub', 'f'.repeat(40), []],
   ]) {
     const branches = pinBranches(await propose(config, consumer(pin(ref))));
@@ -83,10 +85,16 @@ async function checkNeverMerges(adopt) {
     assert.equal(isScheduledNow({ automergeSchedule, timezone: 'America/Los_Angeles' }, 'automergeSchedule'), false, day);
     mock.timers.reset();
   }
-  // Known gap: a rule that also replaces the merge schedule wins, because a repository's own rules run last.
-  const config = await adopt('automerge', { packageRules: [{ ...all, automergeSchedule: ['at any time'] }] });
-  const [branch] = pinBranches(await propose(config, consumer(pin(first))));
-  assert.equal(await tryMerge(branch, [run('success')]), true);
+  // Known gaps: a repository's own rules run last, so one that matches the pin can replace any of these settings.
+  const withRule = async rule => pinBranches(await propose(await adopt('automerge', { packageRules: [{ ...all, ...rule }] }), consumer(pin(first))))[0];
+  assert.equal(await tryMerge(await withRule({ automergeSchedule: ['at any time'] }), [run('success')]), true);
+  // GitHub auto-merge does not wait for the merge schedule.
+  assert.equal(getPlatformPrOptions(await withRule({})).usePlatformAutomerge, false);
+  assert.equal(getPlatformPrOptions(await withRule({ platformAutomerge: true })).usePlatformAutomerge, true);
+  assert.equal((await withRule({ automergeType: 'branch' })).automergeType, 'branch');
+  // Excluding the pin from the rule closes them.
+  const excluded = await withRule({ matchDatasources: [`!${datasource}`], platformAutomerge: true, automergeType: 'branch', automergeSchedule: ['at any time'] });
+  assert.deepEqual([excluded.automerge, excluded.platformAutomerge, excluded.automergeType], [false, false, 'pr']);
 }
 
 export async function validatePins(adopt) {

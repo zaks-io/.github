@@ -43,10 +43,12 @@ export const commits = [
   { sha: '2'.repeat(40), files: ['presets/renovate/v1/locks.json', 'presets/renovate/README.md'] },
   { sha: '3'.repeat(40), files: ['presets/renovate/README.md', 'presets/renovate/v10/automerge.json', 'docs/presets/renovate/v1/automerge.json'] },
 ];
+// A pin so far behind that GitHub's list of changed files stops at 300, before any preset.
+export const distant = '4'.repeat(40);
 function compare(base) {
   const pinned = commits.findIndex(commit => commit.sha === base);
-  const newer = commits.slice(pinned + 1);
-  return pinned < 0 ? undefined : {
+  const newer = base === distant ? [{ sha: commits.at(-1).sha, files: Array.from({ length: 300 }, (_, i) => `docs/${i}.md`) }] : commits.slice(pinned + 1);
+  return pinned < 0 && base !== distant ? undefined : {
     base_commit: { sha: base },
     commits: newer.map(({ sha }) => ({ sha })),
     files: newer.flatMap(({ files }) => files).map(filename => ({ filename })),

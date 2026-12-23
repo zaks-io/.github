@@ -28,9 +28,9 @@
   },
   "customDatasources": {
     "renovate-preset": {
-      "description": "Reads GitHub's comparison of the pinned commit with main. The new digest is the latest commit when a file under v1 changed, and the pinned commit, which means no update, when none did.",
+      "description": "Reads GitHub's comparison of the pinned commit with main. The new digest is the latest commit when a file under v1 changed, and the pinned commit, which means no update, when none did. GitHub lists at most 300 files, so a full list counts as a change.",
       "transformTemplates": [
-        "{ 'releases': [{ 'version': 'v1', 'digest': $exists(files[$contains(filename, /^presets\\/renovate\\/v1\\//)]) ? commits[-1].sha : base_commit.sha }] }"
+        "{ 'releases': [{ 'version': 'v1', 'digest': $exists(files[$contains(filename, /^presets\\/renovate\\/v1\\//)]) or $count(files) >= 300 ? commits[-1].sha : base_commit.sha }] }"
       ]
     }
   },
