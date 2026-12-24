@@ -37,6 +37,24 @@ const registry = {
 };
 export const github = { runs: [], statuses: [], posted: [] };
 
+// This repository's main branch, oldest commit first, with the files each commit changed.
+export const commits = [
+  { sha: '1'.repeat(40), files: ['presets/renovate/v1/automerge.json'] },
+  { sha: '2'.repeat(40), files: ['presets/renovate/v1/locks.json', 'presets/renovate/README.md'] },
+  { sha: '3'.repeat(40), files: ['presets/renovate/README.md', 'presets/renovate/v10/automerge.json', 'docs/presets/renovate/v1/automerge.json'] },
+];
+// A pin so far behind that GitHub's list of changed files stops at 300, before any preset.
+export const distant = '4'.repeat(40);
+function compare(base) {
+  const pinned = commits.findIndex(commit => commit.sha === base);
+  const newer = base === distant ? [{ sha: commits.at(-1).sha, files: Array.from({ length: 300 }, (_, i) => `docs/${i}.md`) }] : commits.slice(pinned + 1);
+  return pinned < 0 && base !== distant ? undefined : {
+    base_commit: { sha: base },
+    commits: newer.map(({ sha }) => ({ sha })),
+    files: newer.flatMap(({ files }) => files).map(filename => ({ filename })),
+  };
+}
+
 const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   const [name, kind] = path.slice(1).split('/');
@@ -61,11 +79,14 @@ const server = createServer(async (req, res) => {
       versions: Object.fromEntries(Object.keys(versions).map(version => [version, {}])),
       time: Object.fromEntries(Object.entries(versions).filter(([, age]) => age).map(([version, age]) => [version, ago(age)])),
     };
+  } else if (path.startsWith('/repos/zaks-io/.github/compare/')) {
+    body = compare(path.match(/\/compare\/(.+)\.\.\.main$/)?.[1]);
+    if (!body) res.statusCode = 404;
   } else if (!path.startsWith('/repos/')) {
     res.statusCode = 404;
   }
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify(body));
+  res.end(JSON.stringify(body ?? {}));
 });
 
 let registryUrls;
@@ -128,6 +149,7 @@ export async function propose(config, files, { alerts = [], osv = {} } = {}) {
   })));
   // Renovate appends alert rules to the config it is given, so work on a copy.
   const local = await detectVulnerabilityAlerts({ ...structuredClone(config), baseBranch: 'main', registryUrls });
+  for (const manager of local.customManagers) manager.registryUrlTemplate = manager.registryUrlTemplate.replace('https://api.github.com/', registryUrls[0]);
   const packageFiles = await extract(local, files);
   if (Object.keys(osv).length) {
     const offline = { getVulnerabilities: async (_, name) => (osv[name] ? [osvEntry(name, osv[name])] : []) };
