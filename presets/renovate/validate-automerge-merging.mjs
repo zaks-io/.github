@@ -5,7 +5,7 @@ import { calcLimit } from 'renovate/dist/workers/global/limits.js';
 import { bunRepo, github, merges, merging, names, pnpmRepo, propose } from './automerge-fixtures.mjs';
 
 let number = 0;
-async function tryMerge(branch, runs, statuses = []) {
+export async function tryMerge(branch, runs, statuses = []) {
   // Renovate's caller checks this flag first, so a branch without it never gets here.
   assert.equal(branch.automerge, true);
   Object.assign(github, { runs, statuses });
@@ -15,7 +15,7 @@ async function tryMerge(branch, runs, statuses = []) {
   assert.equal(merges.length, result.automerged ? 1 : 0);
   return result.automerged;
 }
-const run = (conclusion, status = 'completed') => ({ name: 'ci', status, conclusion });
+export const run = (conclusion, status = 'completed') => ({ name: 'ci', status, conclusion });
 
 async function checkSecurity(config) {
   for (const [name, current, fixed, merges, status] of [
